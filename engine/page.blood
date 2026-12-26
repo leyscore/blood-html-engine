@@ -434,7 +434,7 @@ fn exif_turn(b: [u8]) -> u64 {
                 break }
             i += 2 + n } }
     else if b.len() > 16 && b[0] == 0x89 && b[1] == 'P' { let i: u64 = 8
-        // Chromium ne lit que l'orientation écrite avant l'image
+        // Chromium only reads an orientation written before the picture.
         while i + 12 < b.len() { let n = r32(b, i)
             if b[i + 4] == 'I' && b[i + 5] == 'D' { break }
             if b[i + 4] == 'e' && b[i + 5] == 'X' && b[i + 6] == 'I' && b[i + 7] == 'f' { at = i + 8

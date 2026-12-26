@@ -6,7 +6,7 @@ pub fn system_fonts() -> Vec<engine.FontEntry> needs { std.sys.Fs, std.sys.Env }
     if std.sys.Env.var_non_empty("HOME") is .Some(h) { dirs.push("$h/.fonts"); dirs.push("$h/.local/share/fonts"); dirs.push("$h/Library/Fonts") }
     if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(h) { dirs.push("$h/Microsoft/Windows/Fonts") }
     // One folder in place of the system's: the same pictures on every machine.
-    if std.sys.Env.var_non_empty("MOTEUR_POLICES") is .Some(h) { dirs = [h.clone()] }
+    if std.sys.Env.var_non_empty("KALKA_FONTS") is .Some(h) { dirs = [h.clone()] }
     let files: Vec<str> = []
     for d in dirs { walk(d, mut files, 0) }
     files.sort_by { (a: str, b: str) -> Ordering => std.text.cmp(a, b) }
