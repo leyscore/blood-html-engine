@@ -3,9 +3,9 @@
 </h1>
 
 <!-- film -->
-<p align="center">
-  <a href="https://cdn.jsdelivr.net/gh/leyscore/kalka-engine-blood@81e5fb46ff292740750bd00a7567a43b46b3cc25/assets/readme/film.mp4"><img src="assets/readme/film.webp" width="100%" alt="Watch the film with sound, 50 seconds: Kalka Engine, written in Blood"></a>
-</p>
+
+https://github.com/user-attachments/assets/e3fc4c33-c315-497b-a261-49e24f8d60e7
+
 <!-- /film -->
 
 <p align="center">
