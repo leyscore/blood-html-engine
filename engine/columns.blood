@@ -5,6 +5,8 @@ namespace engine
 
 /// Where the thread is cut, for the box being laid out.
 pub struct Fr {
+    /// Parts of the thread that floats take at the start of columns, from top to bottom: what is being laid out goes on under them.
+    holes: Vec<[f64; 2]> = []
     on: bool = false
     /// Thread position of the origin of the current formatting context.
     off: f64 = 0.0
@@ -72,7 +74,7 @@ fn Fr.sec(f: Fr, t: f64) -> u64 { let r: u64 = 0
 fn Page.fat(p: Page, y: f64) -> (f64, f64) { let n = p.fr.len() - 1
     let o = p.fr[n].off
     let q = p.fr[n].at(o + y)
-    if p.fr[n].ins.len() > 0 && q.1 < 1.0e8 { let v = p.fr[n].insets(q)
+    if p.fr[n].bent() && q.1 < 1.0e8 { let v = p.fr[n].insets(q)
         return (q.0 + v.0 - o, q.1 - v.1 - o) }
     (q.0 - o, q.1 - o) }
 /// Room that repeated borders take at the start and at the end of a column; nothing when they leave none.
@@ -83,16 +85,30 @@ fn Fr.insets(f: Fr, q: (f64, f64)) -> (f64, f64) { let a: f64 = 0.0
         if v[0] <= q.0 + 0.004 { a += v[1] }
         if v[3] > q.1 + 0.004 { b += v[2] }
         all += v[1] + v[2] }
-    if q.1 - q.0 - all < 1.0 { return (0.0, 0.0) }
+    if q.1 - q.0 - all < 1.0 { a = 0.0
+        b = 0.0 }
+    for v in f.holes { if v[0] <= q.0 + a + 0.004 && v[1] > q.0 + a { a = fmin(v[1], q.1) - q.0
+            b = fmin(b, q.1 - q.0 - a) } }
     (a, b) }
+/// How far below `y` a hole that starts a column ends.
+fn Page.under_hole(p: Page, y: f64) -> f64 { let n = p.fr.len() - 1
+    if p.fr[n].holes.len() == 0 { return 0.0 }
+    let q = p.fr[n].at(p.fr[n].off + y)
+    if q.1 > 1.0e8 { return 0.0 }
+    let v = p.fr[n].insets(q)
+    let r = (if v.0 >= q.1 - q.0 - 0.004 { p.fnx(q.1 - p.fr[n].off) } else { q.0 + v.0 - p.fr[n].off }) - y
+    if r > 0.004 { r } else { 0.0 } }
+fn Fr.bent(f: Fr) -> bool { f.ins.len() > 0 || f.holes.len() > 0 }
 /// Where the content of the next column starts, for one that ends at `y`.
 fn Page.fnx(p: Page, y: f64) -> f64 { let n = p.fr.len() - 1
-    if p.fr[n].ins.len() == 0 { return y }
+    if !p.fr[n].bent() { return y }
     let o = p.fr[n].off
     let q = p.fr[n].at(o + y - 0.01)
     if q.1 > 1.0e8 { return y }
     let z = p.fr[n].at(q.1 + 0.01)
-    q.1 + p.fr[n].insets(z).0 - o }
+    for _ in 0..1000 { if p.fr[n].holes.len() == 0 || z.1 > 1.0e8 || p.fr[n].insets(z).0 < z.1 - z.0 - 0.004 { break }
+        z = p.fr[n].at(z.1 + 0.01) }
+    z.0 + p.fr[n].insets(z).0 - o }
 /// Where `h` of content that starts at `y` ends, past the borders repeated on the way.
 fn Page.fadv(p: Page, y: f64, h: f64) -> f64 { let at = y
     let left = h
@@ -379,7 +395,7 @@ fn Page.columns(mut p: Page, b: u64, cw: f64, ch: f64) -> f64 {
         next = q.1 - q.0
         if q.1 < 1.0e8 { let u = p.fat(q.1 + 0.01)
             if u.1 < 1.0e8 { next = fmax(next, u.1 - u.0) } }
-        if p.fr[p.fr.len() - 1].ins.len() > 0 && q.1 < 1.0e8 { let u = p.fnx(q.1)
+        if p.fr[p.fr.len() - 1].bent() && q.1 < 1.0e8 { let u = p.fnx(q.1)
             next = p.fat(u + 0.01).1 - u
             skip_ = u - q.1 }
         if room > 1.0e8 { nest = false } }
@@ -558,12 +574,12 @@ fn Page.columns(mut p: Page, b: u64, cw: f64, ch: f64) -> f64 {
             y = to.1 } }
     let _ = ox
     // First and last lines of the whole, wherever their column puts them.
-    let own: Vec<f64> = []
+    let own: Vec<(f64, f64)> = [] // Where each starts, and its line from there.
     if p.t.b[b].base > NOBASE { p.line_bases(b, 0.0, mut own) }
     let lo: f64 = 1.0e30
     let hi: f64 = NOBASE
-    for q in own { let v = q - oy
-        for r in p.t.b[b].cols { if r.h > 0.0 && v >= r.from - 0.004 && v < r.to + 0.004 { let z = oy + r.y + fmax(v - r.from, 0.0) % fmax(r.h, 1.0)
+    for q in own { let v = q.0 - oy
+        for r in p.t.b[b].cols { if r.h > 0.0 && v >= r.from - 0.004 && v < r.to - 0.004 { let z = oy + r.y + fmax(v - r.from, 0.0) % fmax(r.h, 1.0) + q.1
                 lo = fmin(lo, z); hi = fmax(hi, z)
                 break } } }
     for k in sp { if p.t.b[k].base > NOBASE { lo = fmin(lo, p.t.b[k].y + p.t.b[k].base) }
@@ -576,13 +592,13 @@ fn Page.columns(mut p: Page, b: u64, cw: f64, ch: f64) -> f64 {
     y + hop(y - 0.01, room, next, skip_)
 }
 /// Where the lines inside `b` stand, spanning boxes left out.
-fn Page.line_bases(p: Page, b: u64, y: f64, mut out: Vec<f64>) {
-    if p.t.b[b].lines.len() > 0 { for l in p.t.b[b].lines { if !l.hidden { out.push(y + l.y + l.base) } }
+fn Page.line_bases(p: Page, b: u64, y: f64, mut out: Vec<(f64, f64)>) {
+    if p.t.b[b].lines.len() > 0 { for l in p.t.b[b].lines { if !l.hidden { out.push((y + l.y, l.base)) } }
         return }
     for k in p.t.b[b].kids { if p.t.b[k].k is .Text | .Inline || p.t.b[k].span || p.g[k].float != 0 || p.g[k].pos is .Absolute | .Fixed || p.t.b[k].base <= NOBASE { continue }
         if p.t.b[k].k == .Block && !p.g[k].bfc { p.line_bases(k, y + p.t.b[k].y, mut out) }
-        else { out.push(y + p.t.b[k].y + p.t.b[k].base)
-            if p.t.b[k].last > NOBASE { out.push(y + p.t.b[k].y + p.t.b[k].last) } } }
+        else { out.push((y + p.t.b[k].y, p.t.b[k].base))
+            if p.t.b[k].last > NOBASE { out.push((y + p.t.b[k].y, p.t.b[k].last)) } } }
 }
 /// Shift of a place given without the gaps between the rows of columns; `tops`: where the rows start.
 fn turn(y: f64, rowh: f64, tops: Vec<f64>) -> f64 { if tops.len() == 0 { return 0.0 }

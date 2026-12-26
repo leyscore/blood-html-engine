@@ -39,3 +39,31 @@ test "changes above and below keep the page right" {
     assert(o.partial_turns() == 1)
     assert(o.differs(z) == "")
 }
+
+fn moved_x(o: Doc, n: u32) -> f64 { if o.frame_of(n) is .Some(f) { f.1[4] } else { -1.0 } }
+test "a page is shown at a moment of its animations, and only what moves is done again" {
+    let html = "<style>@keyframes go{from{transform:translateX(0);animation-timing-function:steps(2)}50%{transform:translateX(40px)}to{transform:translateX(100px)}}@keyframes wide{to{width:80px}}#a{animation:go 2s linear 1s both}#b{animation:wide 1s linear infinite alternate}div{width:20px;height:20px;background:red}</style><body style='margin:0'><div id=a></div><div id=b></div><p>still</p>"
+    let o = Doc.open(html, "", "", 200.0, 100.0)
+    o.set_time(0.0)
+    let _ = o.advance()
+    assert(o.lasts() == 3.0 && o.endless())
+    let a = o.find("id", "a") ?? 0
+    let b = o.find("id", "b") ?? 0
+    let at: [(f64, f64, f64); 5] = [(0.0, 0.0, 20.0), (0.5, 0.0, 50.0), (1.6, 20.0, 44.0), (2.5, 70.0, 50.0), (9.0, 100.0, 80.0)]
+    for x in at {
+        o.set_time(x.0)
+        let _ = o.advance()
+        let z = Doc.open(html, "", "", 200.0, 100.0)
+        z.set_time(x.0)
+        let _ = z.advance()
+        assert(o.differs(z) == "")
+        assert(fabs(moved_x(z, a) - x.1) < 0.01)
+        if z.box_of(b) is .Some(r) { assert(fabs(r.w - x.2) < 0.01) }
+        assert(o.paint(1.0, false, true).unlike(z.paint(1.0, false, true)) == "")
+    }
+    assert(o.partial_turns() >= 4)
+    // Without a time: the end of the one that ends, the start of the other.
+    o.set_time(-1.0)
+    let _ = o.advance()
+    assert(fabs(moved_x(o, a) - 100.0) < 0.01)
+}

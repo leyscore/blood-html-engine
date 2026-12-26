@@ -200,6 +200,9 @@ const PAINT_STEPS: [[u8; 3]; 6] = [[0, 1, 2], [1, 0, 2], [0, 2, 1], [1, 2, 0], [
     list_in: bool = false
     list_img: Image = .None
     rtl: bool = false
+    /// Formulas: room for large signs, and how deep in scripts.
+    mbig: bool = true
+    mdepth: i64 = 0
     /// 0 horizontal-tb, 1 vertical-rl, 2 vertical-lr, 3 sideways-rl, 4 sideways-lr.
     wm: u8 = 0
     /// `text-orientation`: 0 mixed, 1 upright, 2 sideways.
@@ -269,6 +272,8 @@ const PAINT_STEPS: [[u8; 3]; 6] = [[0, 1, 2], [1, 0, 2], [0, 2, 1], [1, 2, 0], [
     dark: bool = false
     /// `text-underline-position`: 0 auto, 1 under, 2 from-font.
     under: u8 = 0
+    /// `text-underline-offset`.
+    deco_o: Len = Len { k: .Auto }
     /// `text-decoration-skip-ink`.
     skip_ink: bool = true
     emph: str = ""
@@ -293,6 +298,9 @@ const PAINT_STEPS: [[u8; 3]; 6] = [[0, 1, 2], [1, 0, 2], [0, 2, 1], [1, 2, 0], [
     i: Inh = Inh {}
     disp: Disp = .Inline
     list_item: bool = false
+    /// Laid out as a formula, and the lengths its attributes give, each with its number.
+    math: bool = false
+    mlen: Vec<(u8, Len)> = []
     /// Display before blockification, for static positions.
     was_inline: bool = false
     pos: Pos = .Static
@@ -382,7 +390,6 @@ const PAINT_STEPS: [[u8; 3]; 6] = [[0, 1, 2], [1, 0, 2], [0, 2, 1], [1, 2, 0], [
     deco_s: u8 = 0
     deco_c: Color = CUR
     deco_t: Len = Len { k: .Auto }
-    deco_o: Len = Len { k: .Auto }
     /// How far the lines start after the start of the text, and end before its end.
     deco_i: [Len; 2] = [Len {}; 2]
     ellipsis: bool = false
@@ -398,6 +405,8 @@ const PAINT_STEPS: [[u8; 3]; 6] = [[0, 1, 2], [1, 0, 2], [0, 2, 1], [1, 2, 0], [
     tf: Vec<Tf> = []
     /// `translate`, `rotate` and `scale`, when one of them is set.
     solo: Vec<Option<Tf>> = []
+    /// `offset-*`, when one of them is set.
+    go: Vec<Route> = []
     ox: Len = Len { t: [0.0, 0.5, 0.0, 0.0, 0.0, 0.0] }
     oy: Len = Len { t: [0.0, 0.5, 0.0, 0.0, 0.0, 0.0] }
     oz: f64 = 0.0
@@ -461,6 +470,10 @@ const PAINT_STEPS: [[u8; 3]; 6] = [[0, 1, 2], [1, 0, 2], [0, 2, 1], [1, 2, 0], [
     cv_auto: bool = false
     /// `will-change`: bit 1 stacking context, 2 containing block, 4 what is behind is out of reach for filters inside.
     will: u8 = 0
+    /// Empty, or what scroll snapping asks for.
+    snaps: Vec<SnapAsk> = []
+    /// Whether `view-transition-name` sets it apart.
+    vt: bool = false
     /// 0 normal, 1 embed, 2 isolate, 3 override, 4 isolate-override, 5 plaintext.
     ub: u8 = 0
     clamp: u64 = 0
@@ -527,7 +540,7 @@ pub fn Style.bwidth(s: Style, i: u64) -> f64 { if s.bs[i] is .None | .Hidden { 0
 
 pub fn Style.is_abs(s: Style) -> bool { s.pos is .Absolute | .Fixed }
 pub fn Style.is_oof(s: Style) -> bool { s.pos is .Absolute | .Fixed || s.float != 0 }
-pub fn Style.has_tf(s: Style) -> bool { s.tf.len() > 0 || s.solo.any({ q => q is .Some(_) }) }
+pub fn Style.has_tf(s: Style) -> bool { s.tf.len() > 0 || s.solo.any({ q => q is .Some(_) }) || s.trailed() }
 pub fn Style.is_scroller(s: Style) -> bool { s.ovx is .Hidden | .Scroll | .Auto || s.ovy is .Hidden | .Scroll | .Auto }
 /// Takes `content-visibility` from another style.
 fn Style.take_shown(mut d: Style, s: Style) { d.cv_hidden = s.cv_hidden; d.cv_auto = s.cv_auto }
@@ -536,7 +549,7 @@ pub fn Style.has_mask(s: Style) -> bool { for m in s.mask.img { if !(m is .None)
     false }
 
 pub fn Style.stacks(s: Style) -> bool {
-    s.pos is .Fixed | .Sticky || s.pos != .Static && s.z is .Some(_) || s.op < 1.0 || s.has_tf() || s.filter.len() > 0 || s.backdrop.len() > 0
+    s.pos is .Fixed | .Sticky || s.pos != .Static && (s.z is .Some(_) || (s.will & 32) != 0) || s.op < 1.0 || s.has_tf() || s.filter.len() > 0 || s.backdrop.len() > 0
         || !(s.clip is .None) || s.has_mask() || s.blend != 0 || s.isolate || s.persp >= 0.0 || s.keep3d || (s.will & 1) != 0 || (s.contain & 12) != 0
         || s.ctype != 0 && false
 }

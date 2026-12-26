@@ -46,6 +46,16 @@ fn blend_prop(mut s: Style, a: Style, b: Style, n: str, t: f64) {
         "perspective" => { if a.persp >= 0.0 && b.persp >= 0.0 { s.persp = lerp(a.persp, b.persp, t) } }
         "translate" => s.set_tf(0, lerp_one(a.one_tf(0), b.one_tf(0), t)),
         "rotate" => s.set_tf(1, lerp_one(a.one_tf(1), b.one_tf(1), t)),
+        "offset-distance" | "offset-rotate" | "offset-anchor" | "offset-position" | "offset-path" => { let x = a.trail()
+            let y = b.trail()
+            let o = s.trail()
+            match alias(n) { "offset-distance" => o.dist = lerp_len(x.dist, y.dist, t)
+                "offset-rotate" => { if x.follow == y.follow { o.rot = lerp(x.rot, y.rot, t) } }
+                "offset-anchor" => { if x.held && y.held { o.hx = lerp_len(x.hx, y.hx, t); o.hy = lerp_len(x.hy, y.hy, t) } }
+                "offset-position" => { if x.from == 2 && y.from == 2 { o.fx = lerp_len(x.fx, y.fx, t); o.fy = lerp_len(x.fy, y.fy, t) } }
+                _ => { if x.ray && y.ray { if x.size == y.size && x.inside == y.inside && x.bx == y.bx && x.own_at == y.own_at { o.turn = lerp(x.turn, y.turn, t); o.ax = lerp_len(x.ax, y.ax, t); o.ay = lerp_len(x.ay, y.ay, t) } }
+                    else if x.bx == y.bx { if lerp_shape(x.path, y.path, t) is .Some(v) { o.path = move v } } } }
+            s.go = [move o] }
         "scale" => s.set_tf(2, lerp_one(a.one_tf(2), b.one_tf(2), t)),
         "box-shadow" => { if lerp_shadows(a, b, a.shadow, b.shadow, t) is .Some(v) { s.shadow = move v } }
         "text-shadow" => { if lerp_shadows(a, b, a.i.shadow, b.i.shadow, t) is .Some(v) { s.i.shadow = move v } }

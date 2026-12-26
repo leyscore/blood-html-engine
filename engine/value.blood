@@ -62,6 +62,8 @@ pub struct Env {
     /// What `zoom` makes of a pixel.
     z: f64 = 1.0
     fs: f64 = 16.0
+    /// Sizes the font asks for in formulas, for a script and for a script of a script.
+    scr: [f64; 2] = [0.0; 2]
     rfs: f64 = 16.0
     /// x-height, zero, capitals and ideograph of the root element, for a pixel of size one.
     rm: [f64; 4] = [8.0, 8.0, 11.0, 16.0]
@@ -355,7 +357,7 @@ fn system_color(n: str, dark: bool) -> Option<u32> {
     }
 }
 
-fn named_color(n: str) -> Option<u32> {
+pub fn named_color(n: str) -> Option<u32> {
     // `name` then six hex digits, sorted by nothing in particular.
     let b: [u8] = NAMES
     let w: [u8] = n

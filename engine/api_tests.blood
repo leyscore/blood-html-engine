@@ -191,3 +191,21 @@ test "a picture can be a hole with something moving behind" {
     assert(u.len() == 1 && u[0].1.w == 10 && dot_at(u[0].1, 8, 8) == (0, 255, 0, 255))
     assert(o.can_hole(o.find("id", "a") ?? 0) && !o.can_hole(o.find("id", "d") ?? 0))
 }
+
+fn sheet_has(o: Doc, id: str, want: [(f64, f64)]) -> bool {
+    let (r, m) = o.sheet_of(o.find("id", id) ?? 0) ?? return false
+    let i: u64 = 0
+    for (x, y) in [(r.x, r.y), (r.x + r.w, r.y), (r.x + r.w, r.y + r.h), (r.x, r.y + r.h)] {
+        let w = m[6] * x + m[7] * y + m[8]
+        if !near((m[0] * x + m[1] * y + m[2]) / w, want[i].0) || !near((m[3] * x + m[4] * y + m[5]) / w, want[i].1) { return false }
+        i += 1
+    }
+    true
+}
+test "a sheet says where perspective puts a box, as Chromium does" {
+    let o = opened("<!DOCTYPE html><style>*{margin:0;box-sizing:border-box}</style><bodystyle='width:900px;height:700px;position:relative'><div id=p style='position:absolute;left:100px;top:80px;width:400px;height:300px;transform:perspective(900px) rotateX(20deg) rotateY(-30deg)'><div id=q style='position:absolute;left:220px;top:150px;width:120px;height:60px;transform:rotate(25deg)'></div><div id=r style='position:absolute;left:20px;top:20px;width:120px;height:60px;transform:perspective(500px) translateZ(40px) rotateY(40deg)'></div></div><div style='position:absolute;left:520px;top:300px;width:300px;height:300px;perspective:600px'><div style='position:absolute;inset:40px;transform-style:preserve-3d;transform:rotateY(35deg)'><div id=s style='position:absolute;left:30px;top:20px;width:80px;height:90px;transform:translateZ(60px) rotateX(15deg)'></div></div></div>")
+    assert sheet_has(o, "p", [(150.87, 138.08), (481.82, 46.13), (506.54, 357.30), (134.63, 397.23)])
+    assert sheet_has(o, "q", [(333.55, 201.94), (439.56, 231.45), (416.45, 292.71), (311.42, 258.23)])
+    assert sheet_has(o, "r", [(167.72, 144.61), (241.17, 129.26), (239.91, 180.19), (164.51, 202.50)])
+    assert sheet_has(o, "s", [(625.92, 346.83), (699.69, 355.28), (715.55, 448.30), (640.40, 448.14)])
+}

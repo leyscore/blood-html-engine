@@ -205,6 +205,7 @@ pub fn parse_face(move data: Vec<u8>, ix: u64) -> Face {
     f.gsub = find_table(f.data, st, "GSUB").0
     f.gpos = find_table(f.data, st, "GPOS").0
     f.gdef = find_table(f.data, st, "GDEF").0
+    f.math = find_table(f.data, st, "MATH").0
     let kt = find_table(f.data, st, "kern")
     f.kern = kt.0
     f.kern_len = kt.1

@@ -51,6 +51,7 @@ fn has_var(v: [Tok]) -> bool { for q in v { if q.k == .Func && (q.s is "var" | "
     false }
 pub fn pres_hints(d: Dom, n: u64) -> Vec<Decl> {
     let o: Vec<Decl> = []
+    if d.nodes[n].ns == .Math { return math_hints(d, n) }
     if d.nodes[n].ns == .Svg {
         for a in d.nodes[n].attrs {
             if in_svg_attrs(a.name) {
@@ -87,7 +88,8 @@ pub fn pres_hints(d: Dom, n: u64) -> Vec<Decl> {
         return o
     }
     if d.nodes[n].ns != .Html { return o }
-    if d.has_attr(n, "dir") { let v = lower(d.attr_or(n, "dir", ""))
+    if d.has_attr(n, "dir") || d.is_tag(n, "bdi") { let v = lower(d.attr_or(n, "dir", ""))
+        if d.is_tag(n, "bdi") && !(v is "ltr" | "rtl") { v = "auto" }
         if v == "rtl" || v == "ltr" { o.push(dcl("direction", v)) } else if v == "auto" { o.push(dcl("direction", if auto_dir_of(d, n) == 1 { "rtl" } else { "ltr" })) } }
     if d.has_attr(n, "hidden") && d.nodes[n].tag != "embed" { if lower(d.attr_or(n, "hidden", "")) != "until-found" { o.push(dcl("display", "none")) } else { o.push(dcl("content-visibility", "hidden")) } }
     let g = d.nodes[n].tag.clone()
@@ -225,10 +227,11 @@ pub fn picture_source(d: Dom, p: u64, img: u64) -> u64 {
 }
 
 fn auto_dir_of(d: Dom, n: u64) -> u8 {
+    if d.is_tag(n, "input") { return if (lower(d.attr_or(n, "type", "text")) is "checkbox" | "radio" | "range" | "color" | "date" | "month" | "week" | "time" | "datetime-local" | "number" | "file" | "image") { 0 } else { auto_dir(d.attr_or(n, "value", "")) } }
     for k in d.nodes[n].kids {
         if d.nodes[k].kind == .Text { let r = auto_dir(d.nodes[k].text)
             if r != 2 { return r } }
-        else if d.nodes[k].kind == .Element && !(d.nodes[k].tag is "bdi" | "script" | "style" | "textarea") && !d.has_attr(k, "dir") { let r = auto_dir_of(d, k)
+        else if d.nodes[k].kind == .Element && !(d.nodes[k].tag is "bdi" | "script" | "style" | "textarea") && !(lower(d.attr_or(k, "dir", "")) is "ltr" | "rtl" | "auto") { let r = auto_dir_of(d, k)
             if r != 2 { return r } }
     }
     2

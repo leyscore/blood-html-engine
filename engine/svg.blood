@@ -98,7 +98,9 @@ fn view_box(d: Dom, n: u64) -> Option<[f64; 4]> { if !d.has_attr(n, "viewBox") {
 fn no_view(d: Dom, n: u64) -> bool { if view_box(d, n) is .Some(v) { v[2] == 0.0 || v[3] == 0.0 } else { false } }
 /// Whether `systemLanguage` and `requiredExtensions` let an element show.
 fn sv_shows(d: Dom, k: u64) -> bool {
-    if d.has_attr(k, "requiredExtensions") { return false }
+    if d.has_attr(k, "requiredExtensions") { let v = split_ws(d.attr_or(k, "requiredExtensions", ""))
+        if v.len() == 0 { return false }
+        for q in v { if !(q is "http://www.w3.org/1998/Math/MathML" | "http://www.w3.org/1999/xhtml") { return false } } }
     if !d.has_attr(k, "systemLanguage") { return true }
     for l in std.text.split(d.attr_or(k, "systemLanguage", ""), ",") { if lower(trim_ws(l)).starts_with("en") { return true } }
     false }
@@ -291,6 +293,8 @@ fn Page.sv_tf(mut p: Page, n: u64, x: Sx) -> Mat {
     if p.x.st[s].one_tf(0) is .Some(t) { m = m4_mul(m, tf_mat(t, r.2, r.3)) }
     if p.x.st[s].one_tf(1) is .Some(t) { m = m4_mul(m, tf_mat(t, r.2, r.3)) }
     if p.x.st[s].one_tf(2) is .Some(t) { m = m4_mul(m, tf_mat(t, r.2, r.3)) }
+    if p.x.st[s].trailed() { let none = Rad {}
+        m = m4_mul(m, p.trail_tf(s, (ox, oy), r, (0.0, 0.0, x.w, x.h), none, 0.0, 0.0, r.2, r.3)) }
     if p.x.st[s].tf.len() == 0 && p.d.has_attr(n, "transform") && !p.sv_own(n, "transform") { let q = svg_tf(p.d.attr_or(n, "transform", ""))
         let z = ID4
         z[0] = q.a; z[1] = q.b; z[4] = q.c; z[5] = q.d; z[12] = q.e; z[13] = q.f

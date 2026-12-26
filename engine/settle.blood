@@ -135,7 +135,7 @@ fn Page.own_css(mut p: Page, n: u64, pe: str, files: Map<str, str>) -> Vec<(str,
         for d in w {
             if d.origin == 0 || !is_kept(d.d.name) { continue }
             let val = clone_toks(d.d.val)
-            if d.d.var { val = substitute(val, p.x.vars[p.x.st[st].i.vars], p.d, n, 0) ?? continue }
+            if d.d.var { val = substitute(val, p.x.vars, p.x.st[st].i.vars, p.d, n, 0) ?? continue }
             for t in mut val { p.at_rest(mut t, files) }
             let s = css_text(trim_toks(val))
             if s == "" { continue }

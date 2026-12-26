@@ -222,7 +222,9 @@ fn in_foreign(p: Parser) -> bool {
     if p.d.nodes[c].ns == .Html { return false }
     let t = p.d.nodes[c].tag.clone()
     if p.d.nodes[c].ns == .Svg && (t is "foreignObject" | "desc" | "title") { return false }
-    if p.d.nodes[c].ns == .Math && (t is "mi" | "mo" | "mn" | "ms" | "mtext" | "annotation-xml") { return false }
+    if p.d.nodes[c].ns == .Math && (t is "mi" | "mo" | "mn" | "ms" | "mtext") { return false }
+    if t == "annotation-xml" { let e = lower(p.d.attr_or(c, "encoding", ""))
+        return !(e is "text/html" | "application/xhtml+xml") }
     true
 }
 
@@ -729,7 +731,8 @@ fn end_tag(mut p: Parser, name: str) {
         if !(name is "body" | "html" | "br") { return }
         ensure_body(mut p)
     }
-    if (name is "body" | "html") { p.mode = .AfterBody
+    if (name is "body" | "html") { if !has_in_scope(p, "body", "") { return }
+        p.mode = .AfterBody
         while p.stack.len() > 2 && !cur_is(p, "body") { let _ = p.stack.try_pop() }
         return }
     if name == "br" { reopen_formatting(mut p); let _ = insert(mut p, "br", []); let _ = p.stack.try_pop(); return }

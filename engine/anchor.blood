@@ -482,7 +482,7 @@ fn Page.try_place(mut p: Page, k: u64, from: u64, nth: u64, cb: u64, whole: (f64
                 let base = s.clone()
                 for i in 0..p.x.sheets.tries[at].decls.len() { let d = clone_decl(p.x.sheets.tries[at].decls[i])
                     let val = d.val
-                    if d.var { if substitute(val, p.x.vars[s.i.vars], p.d, p.t.b[k].node, 0) is .Some(q) { val = q } else { continue } }
+                    if d.var { if substitute(val, p.x.vars, s.i.vars, p.d, p.t.b[k].node, 0) is .Some(q) { val = q } else { continue } }
                     if try_prop(d.name) { let _ = set_prop(mut s, base, e, d.name, val) } } }
             else { match lower(z.s) { "flip-block" => turns.push(if cwm == 0 { 2 } else { 1 }), "flip-inline" => turns.push(if cwm == 0 { 1 } else { 2 }), "flip-x" => turns.push(1), "flip-y" => turns.push(2), "flip-start" => turns.push(3),
                     _ => area.push(lower(z.s)) } } }

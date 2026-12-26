@@ -272,11 +272,14 @@ pub fn set_prop(mut s: Style, p: Style, e: Env, name: str, t: [Tok]) -> bool {
     if t.len() == 1 && is_wide(t[0]) {
         let w = lower(t[0].s)
         let inh = w == "inherit" || w == "unset" && is_inherited(n0)
-        if inh { let ok = copy_prop(mut s, p, n0)
-            if s.i.zoom != p.i.zoom && n0 is "font-size" | "font" { s.i.fs = p.i.fs * s.i.zoom / p.i.zoom }
-            return ok }
+        if inh { return if s.i.zoom != p.i.zoom && n0 != "zoom" { copy_prop(mut s, p.enlarged(s.i.zoom / p.i.zoom), n0) } else { copy_prop(mut s, p, n0) } }
         let ini = Style.initial()
         ini.i.fs = 16.0 * s.i.zoom
+        if s.i.zoom != 1.0 { let m = snap_bw(3.0 * s.i.zoom)
+            ini.bw = [m; 4]
+            ini.out_w = m
+            ini.cr.w = [(0, m)]
+            ini.rr.w = [(0, m)] }
         // `currentcolor` means the text colour of this element.
         if !(n0 is "color" | "all") { ini.i.color = s.i.color }
         return copy_prop(mut s, ini, n0)
@@ -912,9 +915,9 @@ pub fn set_prop(mut s: Style, p: Style, e: Env, name: str, t: [Tok]) -> bool {
                 skip_ws(t, mut i)
                 if i < t.len() { return false } }
             s.deco_i = [a, z] }
-        "text-underline-offset" => { if w == "auto" { s.deco_o = lk(.Auto); return true }
+        "text-underline-offset" => { if w == "auto" { s.i.deco_o = lk(.Auto); return true }
             let .Some(l) = whole_len(t, e) else { return false }
-            s.deco_o = l }
+            s.i.deco_o = l }
         "text-overflow" => { s.ellipsis = false
             s.ellipsis_str = ""
             for x in t { if x.k == .Ws { continue }
@@ -988,6 +991,15 @@ pub fn set_prop(mut s: Style, p: Style, e: Env, name: str, t: [Tok]) -> bool {
             s.pox = v.0; s.poy = v.1 }
         "transform-style" => s.keep3d = match w { "flat" => false, "preserve-3d" => true, _ => return false },
         "backface-visibility" => s.back_hidden = match w { "visible" => false, "hidden" => true, _ => return false },
+        "view-transition-name" => { if t.len() != 1 || t[0].k != .Ident || w == "auto" { return false }
+            s.vt = w != "none" }
+        "scroll-snap-type" | "scroll-snap-align" | "scroll-margin" | "scroll-margin-top" | "scroll-margin-right" | "scroll-margin-bottom" | "scroll-margin-left" | "scroll-margin-block" | "scroll-margin-inline" | "scroll-margin-block-start" | "scroll-margin-block-end" | "scroll-margin-inline-start" | "scroll-margin-inline-end"
+        | "scroll-padding" | "scroll-padding-top" | "scroll-padding-right" | "scroll-padding-bottom" | "scroll-padding-left" | "scroll-padding-block" | "scroll-padding-inline" | "scroll-padding-block-start" | "scroll-padding-block-end" | "scroll-padding-inline-start" | "scroll-padding-inline-end" => return s.read_snap(n, t, e),
+        "offset" | "offset-path" | "offset-distance" | "offset-rotate" | "offset-anchor" | "offset-position" => { let o = s.trail()
+            let ok = match n { "offset" => o.read_all(t, e), "offset-path" => o.read_path(t, e), "offset-rotate" => o.read_turn(t, e), "offset-anchor" => o.read_hold(t, e), "offset-position" => o.read_from(t, e)
+                _ => if whole_len(t, e) is .Some(l) { o.dist = l; true } else { false } }
+            if !ok { return false }
+            s.go = [move o] }
         "transform-box" => s.tbox = match w { "border-box" => 0, "content-box" => 1, "fill-box" => 2, "stroke-box" => 3, "view-box" => 4, _ => return false },
         "filter" => { let .Some(v) = read_filters(t, e) else { return false }
             s.filter = v.clone() }
@@ -1035,9 +1047,10 @@ pub fn set_prop(mut s: Style, p: Style, e: Env, name: str, t: [Tok]) -> bool {
         "animation" => { let .Some(v) = read_anims(t, e) else { return false }
             s.anims = v.clone() }
         "animation-name" => { let c = split_commas(t)
+            for z in c { if z.1 != z.0 + 1 || frames_name(t[z.0]) is .None { return false } }
             while s.anims.len() < c.len() { s.anims.push(Anim {}) }
             while s.anims.len() > c.len() { let _ = s.anims.try_pop() }
-            for z in 0..c.len() { s.anims[z].name = t[c[z].0].s.clone() } }
+            for z in 0..c.len() { if frames_name(t[c[z].0]) is .Some(v) { s.anims[z].name = v.clone() } } }
         "animation-duration" | "animation-delay" | "animation-iteration-count" | "animation-direction" | "animation-fill-mode" | "animation-play-state" | "animation-timing-function" => {
             let c = split_commas(t)
             if s.anims.len() == 0 { for z in 0..c.len() { s.anims.push(Anim {}) } }
@@ -1101,10 +1114,13 @@ pub fn set_prop(mut s: Style, p: Style, e: Env, name: str, t: [Tok]) -> bool {
             if n == "contain-intrinsic-width" { s.cis_w = v } else { s.cis_h = v } }
         "content-visibility" => { s.cv_hidden = match w { "visible" | "auto" => false, "hidden" => true, _ => return false }; s.cv_auto = w == "auto" }
         "will-change" => { let b: u8 = 0
-            for x in t { if x.k == .Ident { let q = lower(x.s)
-                if (q is "opacity" | "transform" | "translate" | "rotate" | "scale" | "filter" | "backdrop-filter" | "-webkit-backdrop-filter" | "clip-path" | "mask" | "mix-blend-mode" | "isolation" | "z-index" | "position" | "perspective" | "transform-style" | "contain") { b |= 1 }
-                if (q is "transform" | "translate" | "rotate" | "scale" | "filter" | "backdrop-filter" | "perspective" | "transform-style" | "contain") { b |= 2 } } }
-            for x in t { if x.k == .Ident && (lower(x.s) is "opacity" | "filter" | "backdrop-filter" | "-webkit-backdrop-filter" | "clip-path" | "mask" | "mask-image" | "mask-border" | "mix-blend-mode") { b |= 4 } }
+            for x in t { if x.k != .Ident { continue }
+                let q = lower(x.s)
+                if q.starts_with("-webkit-") { q = text(q[8..]) }
+                // 1 stacks, 2 holds fixed boxes, 4 mixes apart, 8 holds absolute boxes, 16 the same for lines of text.
+                b |= match q { "opacity" | "clip-path" | "mask" | "mask-image" | "mask-border" | "mask-box-image" | "mix-blend-mode" => 5, "isolation" | "position" => if q == "position" { 9 } else { 1 }
+                    "view-transition-name" => 1, "z-index" => 32, "filter" | "backdrop-filter" => 23
+                    "transform" | "translate" | "rotate" | "scale" | "offset-path" | "perspective" | "transform-style" | "contain" => 3, _ => 0 } }
             s.will = b }
         "unicode-bidi" => s.ub = match w { "normal" => 0, "embed" => 1, "isolate" | "-webkit-isolate" => 2, "bidi-override" => 3, "isolate-override" => 4, "plaintext" | "-webkit-plaintext" => 5, _ => return false },
         "-webkit-line-clamp" => { if w == "none" { s.clamp = 0; return true }
@@ -1149,6 +1165,9 @@ pub fn set_prop(mut s: Style, p: Style, e: Env, name: str, t: [Tok]) -> bool {
         "d" => { if w == "none" { s.d = "none"; return true }
             if t[0].k != .Func { return false }
             for x in t { if x.k == .Str { s.d = x.s.clone() } } }
+        "math-style" => s.i.mbig = match w { "normal" => true, "compact" => false, _ => return false },
+        "math-depth" => return read_math_depth(mut s, p, t, e),
+        "-kalka-math" => return read_math_lens(mut s, t, e),
         "orphans" | "widows" => { let .Some(v) = whole_num(t, e) else { return false }
             if v < 1.0 { return false }
             if n == "orphans" { s.i.orphans = v } else { s.i.widows = v } }
@@ -1194,7 +1213,7 @@ fn border_raw(t: [Tok], mut i: u64, e: Env) -> Option<f64> {
 }
 
 fn in_inherited(s: str) -> bool {
-    s is "ruby-align" | "ruby-position" | "ruby-overhang" | "text-box-edge" | "color" | "color-interpolation-filters" | "orphans" | "widows" | "font" | "font-family" | "font-size" | "font-weight" | "font-style" | "font-stretch" | "font-variant" | "font-variant-caps" | "font-variant-ligatures" | "font-variant-numeric" | "font-variant-alternates" | "font-variant-east-asian" | "font-variant-position" | "font-variant-emoji" | "font-feature-settings" | "font-variation-settings" | "font-kerning" | "font-optical-sizing" | "font-synthesis" | "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" | "font-palette" | "font-language-override" | "font-size-adjust" | "line-height" | "letter-spacing" | "word-spacing" | "text-align" | "text-align-last" | "text-indent" | "text-transform" | "white-space" | "white-space-collapse" | "text-wrap" | "text-wrap-mode" | "text-wrap-style" | "word-break" | "overflow-wrap" | "line-break" | "hyphens" | "hyphenate-character" | "tab-size" | "list-style" | "list-style-type" | "list-style-position" | "list-style-image" | "text-justify" | "text-autospace" | "text-fit" | "hyphenate-limit-chars" | "direction" | "writing-mode" | "text-orientation" | "visibility" | "quotes" | "border-collapse" | "border-spacing" | "-webkit-border-spacing" | "caption-side" | "empty-cells" | "text-shadow" | "fill" | "stroke" | "stroke-width" | "fill-rule" | "clip-rule" | "stroke-linecap" | "stroke-linejoin" | "stroke-miterlimit" | "stroke-dasharray" | "stroke-dashoffset" | "fill-opacity" | "stroke-opacity" | "text-anchor" | "dominant-baseline" | "paint-order" | "marker" | "marker-start" | "marker-mid" | "marker-end" | "image-rendering" | "image-orientation" | "-webkit-text-stroke" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" | "-webkit-text-fill-color" | "accent-color" | "color-scheme" | "text-underline-position" | "text-decoration-skip-ink" | "text-emphasis" | "text-emphasis-style" | "text-emphasis-color" | "text-emphasis-position" | "cursor" | "pointer-events" }
+    s is "ruby-align" | "ruby-position" | "ruby-overhang" | "text-box-edge" | "color" | "color-interpolation-filters" | "orphans" | "widows" | "math-style" | "math-depth" | "font" | "font-family" | "font-size" | "font-weight" | "font-style" | "font-stretch" | "font-variant" | "font-variant-caps" | "font-variant-ligatures" | "font-variant-numeric" | "font-variant-alternates" | "font-variant-east-asian" | "font-variant-position" | "font-variant-emoji" | "font-feature-settings" | "font-variation-settings" | "font-kerning" | "font-optical-sizing" | "font-synthesis" | "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" | "font-palette" | "font-language-override" | "font-size-adjust" | "line-height" | "letter-spacing" | "word-spacing" | "text-align" | "text-align-last" | "text-indent" | "text-transform" | "white-space" | "white-space-collapse" | "text-wrap" | "text-wrap-mode" | "text-wrap-style" | "word-break" | "overflow-wrap" | "line-break" | "hyphens" | "hyphenate-character" | "tab-size" | "list-style" | "list-style-type" | "list-style-position" | "list-style-image" | "text-justify" | "text-autospace" | "text-fit" | "hyphenate-limit-chars" | "direction" | "writing-mode" | "text-orientation" | "visibility" | "quotes" | "border-collapse" | "border-spacing" | "-webkit-border-spacing" | "caption-side" | "empty-cells" | "text-shadow" | "fill" | "stroke" | "stroke-width" | "fill-rule" | "clip-rule" | "stroke-linecap" | "stroke-linejoin" | "stroke-miterlimit" | "stroke-dasharray" | "stroke-dashoffset" | "fill-opacity" | "stroke-opacity" | "text-anchor" | "dominant-baseline" | "paint-order" | "marker" | "marker-start" | "marker-mid" | "marker-end" | "image-rendering" | "image-orientation" | "-webkit-text-stroke" | "-webkit-text-stroke-width" | "-webkit-text-stroke-color" | "-webkit-text-fill-color" | "accent-color" | "color-scheme" | "text-underline-position" | "text-underline-offset" | "text-decoration-skip-ink" | "text-emphasis" | "text-emphasis-style" | "text-emphasis-color" | "text-emphasis-position" | "cursor" | "pointer-events" }
 pub fn is_inherited(n: str) -> bool { in_inherited(n) }
 
 const COUNTERS: str = " decimal decimal-leading-zero lower-roman upper-roman lower-alpha upper-alpha lower-latin upper-latin lower-greek disc circle square disclosure-open disclosure-closed arabic-indic armenian upper-armenian lower-armenian bengali cambodian khmer cjk-decimal devanagari georgian gujarati gurmukhi hebrew kannada lao malayalam mongolian myanmar oriya persian tamil telugu thai tibetan hiragana hiragana-iroha katakana katakana-iroha cjk-earthly-branch cjk-heavenly-stem korean-hangul-formal korean-hanja-informal korean-hanja-formal japanese-informal japanese-formal simp-chinese-informal simp-chinese-formal trad-chinese-informal trad-chinese-formal cjk-ideographic ethiopic-numeric urdu hangul hangul-consonant ethiopic-halehame ethiopic-halehame-am ethiopic-halehame-ti-er ethiopic-halehame-ti-et "

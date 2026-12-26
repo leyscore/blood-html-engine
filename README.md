@@ -12,8 +12,8 @@ Measured on 26 December 2026 against Chromium 159 on Linux, with the same fonts:
 
 | Test | Passed |
 | --- | --- |
-| Web Platform Tests, rendering | 16,872 of 17,431 (96.8 %) |
-| Among them, tests never looked at while writing the engine | 2,228 of 2,449 (91.0 %) |
+| Web Platform Tests, rendering | 16,895 of 17,431 (96.9 %) |
+| Among them, tests never looked at while writing the engine | 2,231 of 2,449 (91.1 %) |
 | Real pages with 0.2 % of different pixels or fewer | 54 of 56 |
 
 What these numbers mean:
@@ -68,8 +68,10 @@ example.
 | `engine/` | The engine |
 | `engine/files/` | Finds the fonts installed on the computer (macOS, Linux, Windows) |
 | `engine/shot/` | The command line |
+| `engine/bench/` | Measures how long a page or a change takes |
 
-It is developed and measured on Linux. macOS and Windows builds have not been measured yet.
+It is developed on Linux. On a Windows 11 PC, with the same fonts, its 25,597 test pictures were the same as on Linux, pixel for
+pixel. macOS has not been measured yet.
 
 ## Licence
 

@@ -488,6 +488,15 @@ fn Page.flex_base(mut p: Page, b: u64, k: u64, col: bool, cw: f64, ch: f64, ai: 
         if base < 0.0 || auto_min { let c = Cs { aw: cw, pw: cw, ph: ch, shrink: true, fw: cross, ah: hh }
             cont = if repl { // Natural height at that width.
                 p.repl_main(k, col, Cs { aw: cw, pw: cw, ph: ch, fw: cross }) } else { p.auto_height(k, c) }
+            // Across the writing mode of the container, the content asks for its narrowest line.
+            if p.g[k].orth && auto_min { p.ask_min = k
+                p.t.b[k].now_auto = true
+                let fl = Floats {}
+                p.lay(k, Cs { aw: cw, pw: cw, ph: ch, shrink: true, fw: cross, ah: 0.0 }, mut fl, 0.0, 0.0)
+                p.t.b[k].now_auto = false
+                p.ask_min = NONE
+                if base < 0.0 { base = cont }
+                cont = p.t.b[k].h }
             if cross < 0.0 && !repl && !(p.g[k].ratio > 0.0 && spec >= 0.0) { cross = p.t.b[k].w } }
         if base < 0.0 { base = cont } }
     else {
@@ -502,7 +511,14 @@ fn Page.flex_base(mut p: Page, b: u64, k: u64, col: bool, cw: f64, ch: f64, ai: 
             cont = ask.0
             if base < 0.0 { base = if p.g[k].orth { let fl = Floats {}
                     p.lay(k, Cs { aw: cw, pw: cw, ph: ch, shrink: true, ah: hh }, mut fl, 0.0, 0.0)
-                    p.t.b[k].w } else { ask.1 } } } }
+                    p.t.b[k].w } else { ask.1 } }
+            if p.g[k].orth && spec >= 0.0 { p.ask = k
+                p.t.b[k].now_auto = true
+                let fl = Floats {}
+                p.lay(k, Cs { aw: cw, pw: cw, ph: ch, shrink: true, ah: hh }, mut fl, 0.0, 0.0)
+                p.t.b[k].now_auto = false
+                p.ask = NONE
+                cont = p.t.b[k].w } } }
     base = bs.pass(base, e, p.g[k].bb)
     if bs.k == .Auto && spec < 0.0 { base = (if col { p.g[k].h } else { p.g[k].w }).pass(base, e, p.g[k].bb) }
     it.base = fmax(base, e)

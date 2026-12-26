@@ -34,7 +34,7 @@ pub struct Ifc {
 }
 
 /// Shift and extent of an inline box around the line's baseline.
-@derive(Copy) struct Vb { b: u64, up: f64, a: f64, d: f64, root: u64, k: u8, on: bool }
+@derive(Copy) struct Vb { off: f64 = 0.0, b: u64, up: f64, a: f64, d: f64, root: u64, k: u8, on: bool }
 
 fn Page.collect(mut p: Page, mut c: Ifc, b: u64, mut sp: bool) {
     let kids = p.t.b[b].kids.clone()
@@ -146,9 +146,10 @@ fn Page.make_ifc(mut p: Page, b: u64) -> Ifc {
     let hub = b
     while p.t.b[hub].anon && p.t.b[hub].parent != NONE { hub = p.t.b[hub].parent }
     let over: u8 = if p.x.st[p.t.b[hub].st].ub is 3 | 4 { if rtl { 2 } else { 1 } } else { 0 }
-    if p.x.st[s].ub == 5 { rtl = first_strong(c.t) }
+    let plain = p.x.st[p.t.b[hub].st].ub == 5
+    if plain { rtl = first_strong(c.t) }
     c.rtl = rtl
-    c.plain = p.x.st[s].ub == 5
+    c.plain = plain
     // Forced breaks end bidi paragraphs.
     c.lv = []
     let a: u64 = 0
@@ -156,9 +157,18 @@ fn Page.make_ifc(mut p: Page, b: u64) -> Ifc {
     // Letters that all run left to right, with nothing to tell apart.
     let easy = !rtl && !c.plain && over == 0 && !c.t.any({ u => !(u < 0x590 || u >= 0x2010 && u < 0x2028 || u >= 0x2030 && u < 0x2060 || u >= 0x20a0 && u < 0x2e00) })
     if easy { c.lv = Vec.filled<u8>(n, 0) }
-    else { for i in 0..n + 1 { if i == n || c.t[i] == 10 { let e = umin(i + 1, n)
-            if e > a { let base: u8 = if (if p.x.st[s].ub == 5 { first_strong(c.t[a..e]) } else { rtl }) { 1 } else { 0 }
-                for l in bidi_levels(c.t[a..e], base, over) { c.lv.push(l) } }
+    else { // Inline boxes cut by a break close their directions there and take them up again after it.
+        let held: Vec<u32> = []
+        for i in 0..n + 1 { if i == n || c.t[i] == 10 { let e = umin(i + 1, n)
+            if e > a { let base: u8 = if (if plain { first_strong(c.t[a..e]) } else { rtl }) { 1 } else { 0 }
+                let was = held.len()
+                if was == 0 { for l in bidi_levels(c.t[a..e], base, over) { c.lv.push(l) } }
+                else { let q = held.clone()
+                    for u in c.t[a..e] { q.push(u) }
+                    let l = bidi_levels(q, base, over)
+                    for j in was..l.len() { c.lv.push(l[j]) } }
+                for j in a..e { if p.t.b[c.bx[j]].k != .Inline { continue }
+                    if c.t[j] is 0x2069 | 0x202c { let _ = held.try_pop() } else { held.push(c.t[j]) } } }
             a = e } } }
     for q in c.ruby { c.t[q.0] = q.1; c.t[q.0 + 1] = q.2 }
     p.breaks(mut c)
@@ -589,6 +599,7 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
     let fon = p.fon()
     let fend = p.fend
     p.fend = 0.0
+    let from0: f64 = 0.0
     let cuts: Vec<u64> = []
     // `text-wrap: pretty` and `balance`: where the lines of the paragraph start, and where they should end once it is known.
     let bal = p.x.st[s].i.wrap_style == 1
@@ -604,11 +615,15 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
         let each = p.x.st[s].i.indent_each && after_break
         if (first && !later_anon || each) != p.x.st[s].i.indent_hang { ind = lu(indent0.at(cw)) }
         let tries: u64 = 0
+        // A float took its place after the start of this line: the line stays beside it, even too long.
+        let stuck = false
         let open0 = open.clone()
         if fair && !settled { let n = marks.len()
             if n > 0 && marks[n - 1].li == p.t.b[b].lines.len() { let _ = marks.try_pop() }
             marks.push(Mark { i, c: ch_at, y, li: p.t.b[b].lines.len(), open: open.clone(), first, start: after_break, ind }) }
         let room = line_room(fl, by, bx, y, want, cw)
+        p.lead = []
+        let undo: Vec<Undo> = []
         let si = i
         let sc = ch_at
         let ei = i
@@ -621,7 +636,8 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
         while true {
             tries += 1
             let w = ind
-            let w_ns = ind
+            for q in open0 { if p.x.st[p.t.b[q].st].bdeco_clone { w += p.open_edge(q, cw) } }
+            let w_ns = w
             let any = false
             let bi = NONE
             let bc: u64 = 0
@@ -668,7 +684,7 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
                                 let _ = sh
                                 if bi != NONE { stop = true; break }
                             }
-                            if bi == NONE && !hang && ceil64(w) > avail + 0.0157 && !p.x.st[st].i.nowrap && fl.next_line(by + y) > 0.0 && tries < 4000 && (room.0 > 0.0 || room.1 < cw) { refit = true; stop = true; break }
+                            if bi == NONE && !hang && ceil64(w) > avail + 0.0157 && !p.x.st[st].i.nowrap && !stuck && fl.next_line(by + y) > 0.0 && tries < 4000 && (room.0 > 0.0 || room.1 < cw) { refit = true; stop = true; break }
                             any = true
                             ws_run = false
                             j += 1
@@ -694,11 +710,13 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
                             lean = v.1 }
                         w_ns = w - p.ruby_tail(q.b)
                         if w_ns > avail + 0.0157 && bi != NONE { stop = true; break }
-                        if bi == NONE && ceil64(w) > avail + 0.0157 && (room.0 > 0.0 || room.1 < cw) && fl.next_line(by + y) > 0.0 && tries < 4000 { refit = true; stop = true; break }
+                        if bi == NONE && ceil64(w) > avail + 0.0157 && (room.0 > 0.0 || room.1 < cw) && !stuck && fl.next_line(by + y) > 0.0 && tries < 4000 { refit = true; stop = true; break }
                         any = true
                         ws_run = false
                     }
                     4 => { ei = k + 1; ec = 0; forced = true; stop = true
+                        // Boxes that close right after a break end on its line.
+                        while ei < c.steps.len() && c.steps[ei].k == 2 { ei += 1 }
                         any = true
                         bi = NONE - 1
                         break }
@@ -719,10 +737,16 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
                             let m = p.margins(q.b, cw)
                             let fw = p.t.b[q.b].w + m[1] + m[3]
                             let clr = p.g[q.b].clear != 0 && fl.clear_y(p.g[q.b].clear) > by + y
-                            if later.len() == 0 && (!any || ceil64(w_ns + fw) <= avail + 0.0157 && !clr && fl.top <= by + y + 0.001) {
-                                if p.fon() { let _ = p.opened(by + y) }
+                            // The boxes that end right after it have to fit too.
+                            let tail = k + 1
+                            while tail < c.steps.len() && c.steps[tail].k == 2 { fw += p.close_edge(c.steps[tail].b, cw); tail += 1 }
+                            if later.len() == 0 && (!any && w <= ind || ceil64(w_ns + fw) <= avail + 0.0157 && !clr && fl.top <= by + y + 0.001) {
+                                if p.fon() { if undo.len() == 0 { undo.push(Undo { fl: fl.clone(), fr: p.fr.clone(), y: if p.lead.len() > 0 { p.lead[0].0 } else { y } }) }
+                                    undo[0].b.push(q.b)
+                                    let _ = p.opened(by + y) }
                                 p.place_float(q.b, mut fl, by + y, bx, bx + cw, ch, bx - ox, by - oy)
                                 p.t.b[q.b].skip = true
+                                if any { stuck = true }
                                 room = line_room(fl, by, bx, y, want, cw)
                                 refit = false
                                 stop = true
@@ -732,12 +756,17 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
                             later.push(q.b)
                         }
                     }
+                    // A line that is already too long ends before it.
+                    6 => if any && k > si && w_ns > avail + 0.0157 && (q.a >= c.t.len() || c.brk[q.a] == 1) && !p.x.st[p.t.b[p.t.b[q.b].parent].st].i.nowrap { bi = k; bc = q.a; bh = false; emerg = false
+                        stop = true
+                        break }
                     _ => {}
                 }
                 k += 1
             }
             if done { done = false; continue }
             if refit { // The line does not fit beside the floats: go under one.
+                if p.lead.len() == 0 { p.lead.push((y, room)) }
                 let n = fl.next_line(by + y)
                 if n < 0.0 { room = (0.0, 1.0e9) } else { y = fmax(n - by, y + 0.015625); room = line_room(fl, by, bx, y, want, cw) }
                 if room.0 <= 0.0 && room.1 >= cw { }
@@ -774,6 +803,7 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
         i = ei
         ch_at = ec
         if r.1 {
+            r.0 = fmax(r.0, 0.0)
             let li = p.t.b[b].lines.len() - 1
             if notes { r.0 += p.ruby_room(b, li, first) }
             if fl.v.len() > 0 && r.0 > want + 0.001 { let q2 = line_room(fl, by, bx, y, r.0, cw)
@@ -790,19 +820,42 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
                 p.shift_line(b, li, 0.0, -d)
                 y -= d }
             tail = r.0 - p.t.b[b].lines[li].base - t_d
+            if fon && p.under_hole(by + y) > 0.0 { let d = p.under_hole(by + y)
+                p.shift_line(b, li, 0.0, d)
+                y += d
+                if li > 0 { cuts.push(li) } }
             if fon { let z = p.fat(by + y + (if (tt & 1) != 0 && first { fmax(p.t.b[b].lines[li].base - t_a, 0.0) } else { 0.0 }))
                 let over = by + y + r.0 - z.1 - (if (tt & 8) != 0 { fmax(tail, 0.0) } else { 0.0 })
                 p.ftall(by + y, r.0)
+                // The first lines hold together, with the floats that keep them apart.
+                if li == 0 { from0 = y } else if (li + 1).to_f64() == p.x.st[s].i.orphans && undo.len() > 0 && y > undo[0].y + 0.004 { p.ftall(by + from0, y + r.0 - from0) }
                 p.ffirst(by + y, r.0 + (if i >= c.steps.len() { fmax(fend, 0.0) } else { 0.0 }))
                 // Edges under the last line go with it, unless too few lines would stay behind.
                 let glued = over <= 0.004 && fend > 0.0 && i >= c.steps.len() && (li > 0 && by + y > z.0 + 0.004 || li == 0 && p.fcan(by + y))
                 if fend > 0.0 && i >= c.steps.len() { if glued || over > 0.004 { over += fend } }
                 let must = p.fcut[0] == b && p.fcut[1] == li
+                if undo.len() > 0 && li > 0 && z.1 < 1.0e8 { let y0 = undo[0].y
+                    let z0 = p.fat(by + y0)
+                    let done_ = li - (if cuts.len() > 0 { cuts[cuts.len() - 1] } else { 0 })
+                    // The floats of a line that goes to the next column go with it, when the line had no room even without them, or when enough lines stay.
+                    if by + y0 > z0.0 + 0.004 && z0.1 < 1.0e8 && by + y + r.0 > z0.1 + 0.004 && (y <= y0 + 0.004 || p.x.st[s].i.widows >= 2.0 && done_.to_f64() >= p.x.st[s].i.orphans) { for q in undo[0].b { p.t.b[q].skip = false }
+                        fl = undo[0].fl.clone()
+                        p.fr = undo[0].fr.clone()
+                        let _ = p.t.b[b].lines.try_pop()
+                        open = move open0
+                        i = si
+                        ch_at = sc
+                        if by + y0 + r.0 > z0.1 + 0.004 { p.fshort(by + y0, by + y0 + r.0 - z0.1) }
+                        y = p.fnx(z0.1) - by
+                        cuts.push(li)
+                        continue } }
                 if (over > 0.004 || must) && z.1 < 1.0e8 && by + y > z.0 + 0.004 && !(li == 0 && p.kept(z.1)) && !p.shut_in(z.1) { p.fshort(by + y, over)
                     let done_ = li - (if cuts.len() > 0 { cuts[cuts.len() - 1] } else { 0 })
-                    if !(glued && li > 0) && cuts.len() == 0 && done_.to_f64() < p.x.st[s].i.orphans { p.set_early(true)
+                    // Under floats, there is something to break after.
+                    let under = li == 0 && p.lead.len() > 0
+                    if !(glued && li > 0) && !under && cuts.len() == 0 && done_.to_f64() < p.x.st[s].i.orphans { p.set_early(true)
                         if li > 0 && !p.fcan(by + y) { p.fbad(by + y, over) } }
-                    if li == 0 && !p.fcan(by + y) { p.fbad(by + y, over) }
+                    if li == 0 && !under && !p.fcan(by + y) { p.fbad(by + y, over) }
                     if !(glued && li > 0) && cuts.len() > 0 && done_.to_f64() < p.x.st[s].i.orphans { let j = p.fr.len() - 1
                         let sec = p.fr[j].sec(p.fr[j].off + by + y)
                         p.fr[j].bad.push(sec) }
@@ -853,7 +906,9 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
         for q in later { if p.fon() { let _ = p.opened(by + y) }
             p.place_float(q, mut fl, by + y, bx, bx + cw, ch, bx - ox, by - oy); p.t.b[q].skip = true }
         if forced { // `clear` on a line break.
-            let q = c.steps[i - 1].b
+            let z = i - 1
+            while z > 0 && c.steps[z].k == 2 { z -= 1 }
+            let q = c.steps[z].b
             if p.t.b[q].br { let cl = p.x.st[p.t.b[q].st].clear
                 if cl != 0 { let z = fl.clear_y(cl) - by
                     if i >= c.steps.len() && (tt & 2) != 0 { y -= tail
@@ -895,6 +950,8 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
     y
 }
 
+/// What was known before the floats of a line were placed.
+struct Undo { fl: Floats, fr: Vec<Fr>, y: f64, b: Vec<u64> = [] }
 /// Start of a line: its first step and character, its height, the boxes open there.
 struct Mark { i: u64, c: u64, y: f64, li: u64, open: Vec<u64>, first: bool, start: bool, ind: f64, room: f64 = -1.0 }
 /// Words of a paragraph as its lines may take them: where each starts, and along one endless line where it starts and where it ends, and how much of that the ends of inline boxes after its letters take.
@@ -1129,7 +1186,7 @@ fn Page.atomic_ad(p: Page, k: u64) -> (f64, f64) {
 fn Page.control_box(p: Page, k: u64) -> bool { let n = p.t.b[k].node
     n != NONE && !p.t.b[k].pseudo && p.d.nodes[n].tag is "input" | "textarea" | "button" | "select" }
 
-struct Pc { k: u8, b: u64, a: u64, e: u64, w: f64, lv: u8, g: Vec<Glyph> = [], x: f64 = 0.0, tab: bool = false, hang: f64 = 0.0, ctl: bool = false }
+struct Pc { cl: bool = false, k: u8, b: u64, a: u64, e: u64, w: f64, lv: u8, g: Vec<Glyph> = [], x: f64 = 0.0, tab: bool = false, hang: f64 = 0.0, ctl: bool = false }
 
 /// Letters' extent above and below the line's baseline, which runs through their middle in vertical text.
 fn Page.line_fm(mut p: Page, s: u64) -> FM { let fm = p.f.metrics(p.x.st[s].i)
@@ -1193,7 +1250,10 @@ fn Page.valign(mut p: Page, mut v: Vb, s: u64, vb: [Vb], up: u64) {
         .Middle => round(pf.ex / 2.0 * 64.0) / 64.0 - (v.a - v.d) / 2.0,
         .Len => { let fm = p.f.metrics(p.x.st[s].i)
             lu(p.x.st[s].va_len.at(line_height(p.x.st[s].i, fm))) }
-        .Top | .Bottom => { v.root = vb.len(); v.k = if p.x.st[s].va == .Top { 2 } else { 3 }; 0.0 }
+        .Top | .Bottom => { v.root = vb.len(); v.k = if p.x.st[s].va == .Top { 2 } else { 3 }
+            // Chromium moves it with the box around it too.
+            v.off = base
+            0.0 }
     }
     v.up = if v.k >= 2 { 0.0 } else { base + q + lu(p.x.st[s].bshift.at(0.0)) }
 }
@@ -1214,7 +1274,7 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
     let rf = p.line_fm(s)
     let rl = p.lh_of(b, s, rf)
     let rh = floor((rl - (rf.asc + rf.desc)) / 2.0)
-    vb.push(Vb { b, up: 0.0, a: rf.asc + rh, d: rl - rf.asc - rh, root: 0, k: 1, on: !quirk })
+    vb.push(Vb { b, up: 0.0, a: rf.asc + rh, d: rl - rf.asc - rh, root: 0, k: 1, on: !quirk || p.x.st[s].list_item })
     let stack: Vec<u64> = [0]
     let carried = open.len()
     for q in open.clone() { let i = p.vbox(q, mut vb, stack[stack.len() - 1])
@@ -1222,10 +1282,18 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
         stack.push(i) }
     let run: f64 = ind
     let after: f64 = 0.0 // How far the annotation before goes over what comes.
+    // Boxes open since the lines before repeat their edges.
+    let again = false
+    for q in 1..stack.len() { if p.x.st[p.t.b[vb[stack[q]].b].st].bdeco_clone { again = true } }
+    if again { for q in 1..stack.len() { let z = vb[stack[q]].b
+            let w = if p.x.st[p.t.b[z].st].bdeco_clone { p.open_edge(z, cw) } else { 0.0 }
+            pcs.push(Pc { k: 1, b: z, a: 0, e: 0, w, lv: 255, cl: true })
+            run += w } }
     let hi_c = if ei < c.steps.len() && c.steps[ei].k == 0 { ec } else { c.t.len() }
     if ei < c.steps.len() && (c.steps[ei].k != 0 || ec <= c.steps[ei].a) { hi_c = sc
         for z in si..ei { if c.steps[z].k == 0 { hi_c = umax(hi_c, c.steps[z].e) } } }
     let content = forced
+    let lone = stack.len() == 1
     let abs: Vec<(u64, f64, bool, u64)> = []
     let shed: (u64, f64) = (NONE, 0.0) // Where spaces were dropped at the end, and how much.
     // Whether something stands on the line before what comes next.
@@ -1235,10 +1303,12 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
     let atoms: Vec<(u64, u64)> = []
     // Bidi controls take no room, but keep apart what is on both sides: the piece they stand before, their level.
     let walls: Vec<(u64, u8)> = []
+    let idle: Vec<u64> = []
     let k = si
     while k < c.steps.len() && (k < ei || k == ei && ec > 0) {
         let q = c.steps[k]
         if k == ei && q.k != 0 { break }
+        if !(q.k is 5 | 6) { lone = false }
         match q.k {
             0 => {
                 let a = if k == si { umax(sc, q.a) } else { q.a }
@@ -1257,7 +1327,11 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
                     run += pc.w
                     after = 0.0
                     let vi = stack[stack.len() - 1]
-                    vb[vi].on = true
+                    // Quirks: spaces only count once something comes after them.
+                    let bare = quirk
+                    if quirk { for x in a..z { if !c.csp[x] { bare = false } } }
+                    if bare { idle.push(vi) } else { vb[vi].on = true
+                        while idle.try_pop() is .Some(x) { vb[x].on = true } }
                     if p.x.st[st].i.lh_k == 0 { let main = p.f.metrics(p.x.st[st].i).inst
                         let seen = main
                         for g in pc.g { if g.inst != main && g.inst != seen && g.inst != NONE && !ignorable(g.u) { seen = g.inst
@@ -1289,6 +1363,7 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
             }
             2 => {
                 let w = p.close_edge(q.b, cw)
+                if quirk && w != 0.0 { vb[stack[stack.len() - 1]].on = true }
                 let _ = stack.try_pop()
                 let _ = open.try_pop()
                 closed.push(q.b)
@@ -1303,6 +1378,7 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
                 let v = Vb { b: q.b, up: 0.0, a, d, root: 0, k: 1, on: p.t.b[q.b].tri != 3 }
                 p.valign(mut v, p.t.b[q.b].st, vb, stack[stack.len() - 1])
                 vb.push(v)
+                while idle.try_pop() is .Some(x) { vb[x].on = true }
                 atoms.push((q.b, vb.len() - 1))
                 if p.t.b[q.b].ruby == 1 { let v = p.ruby_lean(c, k, si, sc, ei, ec, run - ind)
                     if !content { v.0 = 0.0 }
@@ -1315,21 +1391,41 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
                 content = true
             }
             4 => { if quirk { let z = stack[stack.len() - 1]
-                    if p.t.b[q.b].br && !vb[z].on { // A lone `<br>` counts with its own line height.
+                    let held = vb[z].on
+                    for j in z + 1..vb.len() { if vb[j].on && (z == 0 || p.under_box(vb[j].b, vb[z].b)) { held = true } }
+                    if held {}
+                    else if p.t.b[q.b].br { // A lone `<br>` counts with its own line height.
                         let fm = p.line_fm(p.t.b[q.b].st)
                         let bl = line_height(p.x.st[p.t.b[q.b].st].i, fm)
                         let a = fm.asc + floor((bl - (fm.asc + fm.desc)) / 2.0)
                         vb.push(Vb { b: q.b, up: vb[z].up, a, d: bl - a, root: vb[z].root, k: 1, on: true }) }
                     else { vb[z].on = true } } }
-            6 => abs.push((q.b, run, begun, pcs.len())),
+            6 => if lone && p.lead.len() > 0 { let z = p.lead[0]
+                p.static_at(q.b, ox, oy + z.0, run, cw, crtl, false, 0.0, z.1) } else { abs.push((q.b, run, begun || closed.len() > 0 && !p.x.st[p.t.b[q.b].st].was_inline, pcs.len())) },
             8 => walls.push((pcs.len(), c.lv[q.a])),
             _ => {}
         }
         k += 1
     }
+    // A box placed by its middle or its edges counts with what stands in it.
+    for i in 0..vb.len() { let t = vb.len() - 1 - i
+        if t == 0 || vb[t].k != 1 || !vb[t].on || p.t.b[vb[t].b].k != .Inline { continue }
+        let va = p.x.st[p.t.b[vb[t].b].st].va
+        if !(va is .Middle | .TextTop | .TextBottom) { continue }
+        let a = vb[t].a
+        let d = vb[t].d
+        for j in t + 1..vb.len() { if vb[j].root == vb[t].root && vb[j].k == 1 && vb[j].on && p.under_box(vb[j].b, vb[t].b) { a = fmax(a, vb[j].up - vb[t].up + vb[j].a)
+                d = fmax(d, vb[j].d - vb[j].up + vb[t].up) } }
+        let m = match va { .Middle => ((vb[t].a - vb[t].d) - (a - d)) / 2.0, .TextTop => vb[t].a - a, _ => d - vb[t].d }
+        if m == 0.0 { continue }
+        for j in t..vb.len() { if p.under_box(vb[j].b, vb[t].b) { if vb[j].k == 1 && vb[j].root == vb[t].root { vb[j].up += m } else if vb[j].k > 1 { vb[j].off += m } } } }
     if !content {
         for q in abs { p.static_at(q.0, ox, oy + y, q.1, cw, crtl, false, 0.0, room) }
         return (0.0, false) }
+    again = false
+    for q in 1..stack.len() { if p.x.st[p.t.b[vb[stack[q]].b].st].bdeco_clone { again = true } }
+    if again { for q in 1..stack.len() { let z = vb[stack[stack.len() - q]].b
+            pcs.push(Pc { k: 2, b: z, a: 0, e: 0, w: if p.x.st[p.t.b[z].st].bdeco_clone { p.close_edge(z, cw) } else { 0.0 }, lv: 255, cl: true }) } }
     // Spaces at the end of the line: gone when they collapse, hanging when they are kept.
     let j = pcs.len()
     let hang: f64 = 0.0
@@ -1540,7 +1636,7 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
     let h = la + ld
     let top = oy + y
     let offs: Vec<f64> = []
-    for v in vb { offs.push(if v.root == 0 { la } else if vb[v.root].k == 2 { ra[v.root] } else { h - rd[v.root] }) }
+    for v in vb { offs.push(if v.root == 0 { la } else if vb[v.root].k == 2 { ra[v.root] - vb[v.root].off } else { h - rd[v.root] - vb[v.root].off }) }
     // Items in document order.
     let items: Vec<Item> = []
     for q in 0..carried { let bi = q + 1
@@ -1557,6 +1653,7 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
     for i in 0..vb.len() { vi.push(vb[i].b) }
     for q in 0..n {
         let bx = pcs[q].b
+        if pcs[q].k == 1 && pcs[q].cl { continue }
         if pcs[q].k == 1 {
             let v = vb[index_of(vi, bx)]
             let voff = offs[index_of(vi, bx)]
@@ -1593,6 +1690,7 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
         let l: f64 = 1.0e9
         let r: f64 = -1.0e9
         let inside = !items[i].el
+        for z in pcs { if z.cl && z.k == 1 && z.b == bx { inside = false } }
         for z in cuts { if z.b == bx && l > r { l = z.l; r = z.r; items[i].el = z.el; items[i].er = z.er } }
         if l <= r { inside = false }
         for q in 0..n {
@@ -1679,8 +1777,10 @@ fn Page.split_boxes(mut p: Page, b: u64, mut pcs: Vec<Pc>, ord: Vec<u64>, vb: Ve
     for i in 0..carried { let k = vb[i + 1].b
         let e = n
         for q in 0..n { if pcs[q].k == 2 && pcs[q].b == k { e = q; break } }
-        bx.push((k, 0, e, NONE, if e < n { e } else { NONE })) }
-    for q in 0..n { if pcs[q].k == 1 { let e = n
+        let s = NONE
+        for q in 0..n { if pcs[q].cl && pcs[q].k == 1 && pcs[q].b == k { s = q } }
+        bx.push((k, if s == NONE { 0 } else { s + 1 }, e, s, if e < n { e } else { NONE })) }
+    for q in 0..n { if pcs[q].k == 1 && !pcs[q].cl { let e = n
             for z in q + 1..n { if pcs[z].k == 2 && pcs[z].b == pcs[q].b { e = z; break } }
             bx.push((pcs[q].b, q + 1, e, q, if e < n { e } else { NONE })) } }
     // What stands on the line: content, and boxes without any.
@@ -1795,6 +1895,9 @@ fn Page.inline_mm(mut p: Page, b: u64) -> (f64, f64) {
     let taken = NONE
     // Edges that opened on this line: Chromium counts them with every word of the next piece but the last, when that piece ends where a line may.
     let lead: f64 = 0.0
+    // Edges that open boxes repeat at the start and at the end of each line.
+    let re: (f64, f64) = (0.0, 0.0)
+    let past: u64 = 0
     for sk in 0..c.steps.len() {
         let q = c.steps[sk]
         match q.k {
@@ -1810,9 +1913,9 @@ fn Page.inline_mm(mut p: Page, b: u64) -> (f64, f64) {
                     while z < c.steps.len() && (c.steps[z].k is 1 | 2 | 5 || c.steps[z].k == 0 && c.steps[z].a >= c.steps[z].e) { z += 1 }
                     if z < c.steps.len() && c.steps[z].k is 0 | 3 && c.brk[c.steps[z].a] == 0 && !only_lost(c, z) { lead = 0.0 } }
                 for j in q.a..q.e {
-                    if (c.brk[j] == 1 || c.brk[j] == 2 && any_w) && j != taken { lo = fmax(lo, if some_ { seg + ceil64(end) - ceil64(from) + (if split { fmax(lead, 0.0) } else { 0.0 }) } else { ink })
+                    if (c.brk[j] == 1 || c.brk[j] == 2 && any_w) && j != taken { lo = fmax(lo, if some_ { seg + ceil64(end) - ceil64(from) + (if split { fmax(lead, 0.0) } else { 0.0 }) + re.1 } else { ink + re.1 })
                         if j > q.a { split = true }
-                        seg = 0.0; ink = 0.0; from = pos; some_ = false }
+                        seg = re.0; ink = re.0; from = pos; some_ = false }
                     let a = c.adv[j]
                     if a < 0.0 { a = p.tab_adv(st, s, cur + p.t.b[b].tabx) }
                     // A space right after `wbr` is lost when the line ends there.
@@ -1842,14 +1945,18 @@ fn Page.inline_mm(mut p: Page, b: u64) -> (f64, f64) {
                     if z < c.steps.len() && c.steps[z].k is 0 | 3 && c.steps[z].a != taken { let j = c.steps[z].a
                         let st = p.t.b[c.steps[z].b].st
                         if c.brk[j] == 1 || c.brk[j] == 2 && (c.steps[z].k == 3 || p.x.st[st].i.ow == 2 || p.x.st[st].i.wb == 3) { taken = j
-                            lo = fmax(lo, ink); seg = 0.0; ink = 0.0 } } }
-                lead += e; cur += e; seg += e; ink += e }
+                            lo = fmax(lo, ink + re.1); seg = re.0; ink = re.0 } } }
+                if p.x.st[p.t.b[q.b].st].bdeco_clone { re = (re.0 + e, re.1 + p.close_edge(q.b, 0.0)) } else { lead += e }
+                cur += e; seg += e; ink += e }
             2 => { let e = p.close_edge(q.b, 0.0)
+                if p.x.st[p.t.b[q.b].st].bdeco_clone { re = (re.0 - p.open_edge(q.b, 0.0), re.1 - e)
+                    if sk < past { cur -= p.open_edge(q.b, 0.0); seg = cur; ink = cur } }
+                if sk < past { continue }
                 cur += e; seg += e; ink += e }
             3 => { if p.t.b[q.b].rcut { p.ruby_cut(q.b, false, 0.0, -1.0) }
                 let r = p.contrib(q.b)
                 lead = 0.0
-                if c.brk[q.a] >= 1 && q.a != taken { lo = fmax(lo, ink); seg = 0.0 }
+                if c.brk[q.a] >= 1 && q.a != taken { lo = fmax(lo, ink + re.1); seg = re.0 }
                 cur += r.1; seg += r.0; tail = 0.0; ink = seg
                 lean = 0.0
                 if p.t.b[q.b].ruby == 1 { let v = p.ruby_lean(c, sk, 0, 0, c.steps.len(), 0, cur - r.1)
@@ -1857,8 +1964,13 @@ fn Page.inline_mm(mut p: Page, b: u64) -> (f64, f64) {
                     if c.brk[q.a] == 0 { seg -= v.0; ink = seg }
                     lean = v.1
                     ink -= p.ruby_tail(q.b) } }
-            4 => { hi = fmax(hi, cur - tail + fl); lo = fmax(lo, ink); cur = 0.0; seg = 0.0; tail = 0.0; ink = 0.0; fl = 0.0; lead = 0.0
-                if p.x.st[s].i.indent_each { cur = ind; seg = ind; ink = ind } }
+            4 => { past = sk + 1
+                while past < c.steps.len() && c.steps[past].k == 2 { let z = c.steps[past].b
+                    if !p.x.st[p.t.b[z].st].bdeco_clone { let e = p.close_edge(z, 0.0)
+                        cur += e - tail; tail = 0.0; ink += e }
+                    past += 1 }
+                hi = fmax(hi, cur - tail + fl + re.1); lo = fmax(lo, ink + re.1); cur = re.0; seg = re.0; tail = 0.0; ink = re.0; fl = 0.0; lead = 0.0
+                if p.x.st[s].i.indent_each { cur += ind; seg += ind; ink += ind } }
             5 => { if p.x.st[p.t.b[q.b].st].initial_letter > 0.0 && p.t.b[q.b].pseudo { let _ = p.initial_size(q.b, b) }
                 let r = p.contrib(q.b)
                 if p.g[q.b].clear != 0 { hi = fmax(hi, cur - tail + fl); fl = 0.0 }

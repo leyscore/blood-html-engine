@@ -1,0 +1,59 @@
+/// Kalka Engine in Blood behind the bench's common commands (see ../../README.md): `bench` and `edit`.
+/// `shot` and `lot` are those of `engine.shot`.
+namespace engine.bench
+
+fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(path) catch { _ => [] } }
+
+fn settle(mut o: engine.Doc) needs { std.sys.Fs } {
+    for _ in 0..200u32 { let v = o.advance()
+        if v.len() == 0 { break }
+        for u in v { let k = if u.starts_with("font:") { engine.text(u[5..]) } else if u.starts_with("img:") { engine.text(u[4..]) } else { u.clone() }
+            o.provide(u, if k.starts_with("file://") { read_file(engine.text(k[7..])) } else { [] }) } }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let a: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(x) { a.push(x.clone()); i += 1 }
+    if a[0] == "css" { let src = engine.text(read_file(a[1]))
+        for _ in 0..(engine.parse_num(a[2]) ?? 5.0).to_u64() { let t = std.perf.now_ns()
+            let q = engine.Sheets {}
+            let c = engine.tokenize(src).len()
+            let m = std.perf.now_ns()
+            engine.parse_sheet(mut q, src, "", 2, 0, 0)
+            let e = std.perf.now_ns()
+            std.sys.Stdio.write_out("${(m - t).to_f64() / 1000000.0} ${(e - m).to_f64() / 1000000.0} $c ${q.rules.len()}\n")? }
+        return }
+    let w = engine.parse_num(a[2]) ?? 1280.0
+    let h = engine.parse_num(a[3]) ?? 800.0
+    let html = read_file(a[1])
+    let keep = engine.fonts_of(engine.files.system_fonts())
+    if a[0] == "bench" {
+        for _ in 0..(engine.parse_num(a[4]) ?? 5.0).to_u64() { let t = std.perf.now_ns()
+            let o = engine.Doc.open(html, "", "file://${a[1]}", w, h)
+            o.trade_fonts(mut keep)
+            settle(mut o)
+            let s = o.paint(1.0, false, true)
+            let e = std.perf.now_ns() - t
+            o.trade_fonts(mut keep)
+            // The other engines read the style sheets again for each page: so does this one
+            keep.shelf = []
+            if s.width() == 0 { return }
+            std.sys.Stdio.write_out("${e.to_f64() / 1000000.0}\n")? }
+        return }
+    let o = engine.Doc.open(html, "", "file://${a[1]}", w, h)
+    o.trade_fonts(mut keep)
+    settle(mut o)
+    let _ = o.changed()
+    let s = o.paint(1.0, false, true)
+    let n = o.find("id", "edit") ?? 0
+    let t: u32 = 0
+    for k in o.all_nodes() { if t == 0 && k > n { if o.words_of(k) is .Some(_) { t = k } } }
+    for i in 0..(engine.parse_num(a[5]) ?? 5.0).to_u64() { let b = std.perf.now_ns()
+        match a[4] { "color" => o.set_style(n, "background-color:rgb(${i % 200},90,90)"), "text" => o.set_text(t, "Changed $i"), _ => o.set_style(n, "padding-left:${10 + i % 9}px") }
+        settle(mut o)
+        if o.changed() is .Some(q) { o.repaint(mut s, q, 1.0, 0.0, 0.0, true) } else { s = o.paint(1.0, false, true) }
+        std.sys.Stdio.write_out("${(std.perf.now_ns() - b).to_f64() / 1000000.0}\n")? }
+    let d = s.unlike(o.paint(1.0, false, true))
+    if d != "" { std.sys.Stdio.write_out("DIFFERS $d\n")? }
+}

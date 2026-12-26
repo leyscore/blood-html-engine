@@ -140,11 +140,35 @@ pub fn Doc.frame_of(o: Doc, node: u32) -> Option<(Rect, [f64; 6])> { let n = nod
     let m = o.p.chain(b)
     .Some((Rect { x, y, w: o.p.t.b[b].w, h: o.p.t.b[b].h }, [m.a, m.b, m.c, m.d, m.e, m.f]))
 }
+/// The same as `frame_of` for a box that perspective may bend: the rows of what takes (x, y, 1) to the
+/// page, to be divided by the last. The first two rows say it all when the last is 0 0 1.
+pub fn Doc.sheet_of(o: Doc, node: u32) -> Option<(Rect, [f64; 9])> { let n = node.to_u64()
+    if n >= o.p.t.of.len() || o.p.t.of[n] == NONE { return .None }
+    let b = o.p.t.of[n]
+    if !(o.p.t.b[b].k is .Block | .Repl) { return .None }
+    let (x, y) = o.p.origin(b)
+    .Some((Rect { x, y, w: o.p.t.b[b].w, h: o.p.t.b[b].h }, o.p.sheet(b)))
+}
 /// Everything that a node paints, shadows and blurs included, in the page before transforms: what `paint_node` covers.
 pub fn Doc.ink_of(o: Doc, node: u32) -> Option<Rect> { let n = node.to_u64()
     if n >= o.p.t.of.len() || o.p.t.of[n] == NONE { return .None }
     let r = o.p.ink_turned(o.p.t.of[n])
     .Some(Rect { x: r.0, y: r.1, w: r.2 - r.0, h: r.3 - r.1 })
+}
+fn mul3(a: [f64; 9], b: [f64; 9]) -> [f64; 9] { let o: [f64; 9] = [0.0; 9]
+    for r in 0..3 { for c in 0..3 { for k in 0..3 { o[r * 3 + c] += a[r * 3 + k] * b[k * 3 + c] } } }
+    o }
+/// `chain` with what perspective does to it.
+fn Page.sheet(p: Page, b: u64) -> [f64; 9] {
+    if b == NONE { return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] }
+    let q = b
+    let deep = p.in_space(b)
+    // A plane that shares a space with one that is bent already holds what that one does.
+    while p.in_space(q) && !flat4(p.tf4(p.real_parent(q))).1 { q = p.real_parent(q) }
+    let up = p.sheet(p.t.b[q].parent)
+    if !(p.t.b[b].k is .Block | .Repl && (deep || p.x.st[p.t.b[b].st].has_tf())) { return up }
+    let m = p.tf4(b)
+    mul3(up, [m[0], m[4], m[12], m[1], m[5], m[13], m[3], m[7], m[15]])
 }
 /// From the page before transforms to the page, for the content of a box.
 fn Page.chain(p: Page, b: u64) -> Mat {
