@@ -13,6 +13,11 @@ pub struct Doc {
     /// Extra sheet given apart from the page.
     css: str = ""
     loaded: bool = false
+    /// How far a first layout is: 1 styles are known, 2 boxes too. `styled`: how many styles there were before the boxes.
+    stage: u8 = 0
+    styled: u64 = 0
+    /// How many times fonts for rare signs were asked for one by one.
+    tries: u64 = 0
     webset: bool = false
     /// Which shared sheets the page uses, and whether they are with the fonts now.
     key: str = ""
@@ -60,7 +65,7 @@ pub fn Doc.provide(mut o: Doc, url: str, move data: Vec<u8>) {
 /// Goes as far as it can. An empty list means that the page is laid out.
 pub fn Doc.advance(mut o: Doc) -> Vec<str> {
     let want: Vec<str> = []
-    if o.loaded && !o.todo.all && o.uses.len() == 0 { o.need_sheets()
+    if o.loaded && !o.todo.all { o.need_sheets()
         o.p.f.want = []
         let pics = o.p.picmap.len()
         if o.again() { for u in o.p.pic_wants() { want.push(u.clone()) }
@@ -71,7 +76,7 @@ pub fn Doc.advance(mut o: Doc) -> Vec<str> {
             return o.p.font_wants() } }
     o.todo.all = true
     o.todo.whole = true
-    if !o.loaded {
+    if !o.loaded { o.stage = 0
         // Fonts of a page read again. A page in a frame uses those of the one around, which is laid out already.
         let kept = o.depth > 0 && o.webset
         if !o.shares && !kept { o.p.f.list.retain { e => !e.web || !o.webset }
@@ -93,16 +98,28 @@ pub fn Doc.advance(mut o: Doc) -> Vec<str> {
     o.need_sheets()
     o.p.f.want = []
     let round: u64 = 0
-    o.p.x.csize = []
-    o.p.x.sstate = []
-    o.expand_uses()
+    if o.stage == 0 { o.p.x.csize = []
+        o.p.x.sstate = []
+        o.tries = 0
+        o.expand_uses() }
     while round < 4 {
         round += 1
-        o.p.x.run(mut o.p.f, o.p.d)
-        if o.p.f.want.len() > 0 { return o.p.font_wants() }
-        o.p.t = build_tree(o.p.d, mut o.p.x, mut o.p.f)
-        for u in o.p.pic_wants() { want.push(u.clone()) }
+        // What was done before the page waited for a file is kept.
+        if o.stage == 0 { o.p.x.run(mut o.p.f, o.p.d)
+            if o.p.f.want.len() > 0 { return o.p.font_wants() }
+            o.styled = o.p.x.st.len()
+            o.stage = 1 }
+        if o.stage == 1 { while o.p.x.st.len() > o.styled { let _ = o.p.x.st.try_pop() }
+            o.p.t = build_tree(o.p.d, mut o.p.x, mut o.p.f)
+            for u in o.p.pic_wants() { want.push(u.clone()) }
+            if want.len() == 0 && o.p.f.want.len() == 0 { o.stage = 2 } }
+        o.p.f.step = o.tries < 4
+        o.tries += 1
+        o.p.ask_rare()
+        o.p.f.step = false
+        if o.p.f.want.len() > 0 { for u in o.p.font_wants() { want.push(u.clone()) } }
         if want.len() > 0 { return want }
+        o.stage = 0
         o.p.layout()
         if o.p.f.want.len() > 0 { return o.p.font_wants() }
         let again = false
@@ -121,9 +138,12 @@ fn Doc.in_p3(o: Doc) -> bool { let root = o.p.d.find_tag(0, "html")
     root != NONE && o.p.d.attr_or(root, "data-colors", "") == "display-p3" }
 /// Reads the sheets of the browser and of the page, and files their selectors.
 fn Doc.read_sheets(mut o: Doc, mut want: Vec<str>) {
-    o.p.x.sheets = Sheets { vw: o.p.vw, vh: o.p.vh, p3: o.in_p3() }
+    // Pictures that could not be read are still so.
+    let dead = std.mem.take(mut o.p.x.sheets.dead)
+    o.p.x.sheets = Sheets { vw: o.p.vw, vh: o.p.vh, p3: o.in_p3(), dead: move dead }
     parse_sheet(mut o.p.x.sheets, UA_HTML, "", 0, NONE, 0)
     parse_sheet(mut o.p.x.sheets, UA_SVG, "", 0, SVG_HOST, 0)
+    if o.p.d.nodes.any({ n => n.ns == .Math }) { parse_sheet(mut o.p.x.sheets, UA_MATH, "", 0, MATH_HOST, 0) }
     if o.p.d.quirks { parse_sheet(mut o.p.x.sheets, UA_QUIRKS, "", 0, NONE, 0) }
     o.sheets_of(0, NONE, mut want)
     if o.css != "" { let c = o.css.clone()
@@ -131,6 +151,26 @@ fn Doc.read_sheets(mut o: Doc, mut want: Vec<str>) {
     if want.len() > 0 { return }
     o.p.x.sheets.base = o.p.base.clone()
     o.p.x.index()
+}
+/// Asks for the fonts of the signs that the page's own fonts lack, before any layout needs them.
+fn Page.ask_rare(mut p: Page) {
+    let seen: Map<u64, bool> = Map.new()
+    let sums: Vec<u64> = Vec.filled<u64>(p.x.st.len(), 0)
+    for b in 0..p.t.b.len() { if p.t.b[b].k != .Text { continue }
+        let plain = true
+        let raw: [u8] = p.t.b[b].text
+        for c in raw { if c >= 128 { plain = false; break } }
+        if plain { continue }
+        let s = p.t.b[b].st
+        if sums[s] == 0 { sums[s] = font_sum(p.x.st[s].i).a | 1 }
+        let new: Vec<u32> = []
+        for u in scalars(p.t.b[b].text) { if u < 128 { continue }
+            let key = sums[s] ^ (u.to_u64() << 40)
+            if seen.get_cloned(key) is .Some(_) { continue }
+            seen.insert(key, true)
+            new.push(u) }
+        if new.len() > 0 { let i = p.x.st[s].i.clone()
+            let _ = p.f.shape(i, new, false) } }
 }
 fn Page.font_wants(p: Page) -> Vec<str> { let v: Vec<str> = []
     for u in p.f.want { v.push("font:$u") }
@@ -157,17 +197,21 @@ fn Doc.sheets_of(mut o: Doc, n: u64, host: u64, mut want: Vec<str>) {
         if g == "style" { let ty = lower(o.p.d.attr_or(k, "type", "text/css"))
             if ty == "" || ty == "text/css" { let src = o.p.d.text_of(k)
                 let m = o.p.d.attr_or(k, "media", "")
-                o.sheet(src, o.p.base, m, host, 0, mut want, 0) }
+                o.p.x.sheets.owner = k
+                o.sheet(src, o.p.base, m, host, 0, mut want, 0)
+                o.p.x.sheets.owner = NONE }
             continue }
         if g == "meta" && lower(o.p.d.attr_or(k, "http-equiv", "")) == "content-language" { let l = split_ws(o.p.d.attr_or(k, "content", ""))
             if l.len() == 1 && !l[0].contains(",") { o.p.d.lang = lower(l[0]) } }
         if g == "link" && o.p.d.nodes[k].ns != .Svg { let r = lower(o.p.d.attr_or(k, "rel", ""))
-            if any_word(r, "stylesheet") && !any_word(r, "alternate") && !o.p.d.has_attr(k, "disabled") { let u = resolve_url(if o.p.base_n != NONE && k < o.p.base_n { o.p.asked } else { o.p.base }, trim_ws(o.p.d.attr_or(k, "href", "")))
+            if any_word(r, "stylesheet") && !any_word(r, "alternate") && !o.p.d.has_attr(k, "disabled") && css_type(o.p.d.attr_or(k, "type", "")) { let u = resolve_url(if o.p.base_n != NONE && k < o.p.base_n { o.p.asked } else { o.p.base }, trim_ws(o.p.d.attr_or(k, "href", "")))
                 let m = o.p.d.attr_or(k, "media", "")
                 let c = charset_name(o.p.d.attr_or(k, "charset", ""))
                 // A text file is not a style sheet, but for old pages.
                 if u.ends_with(".txt") && !o.p.d.quirks { continue }
-                o.linked(u, if c == "" { o.enc.clone() } else { c }, m, host, 0, mut want, 0) } }
+                o.p.x.sheets.owner = k
+                o.linked(u, if c == "" { o.enc.clone() } else { c }, m, host, 0, mut want, 0)
+                o.p.x.sheets.owner = NONE } }
         let s = o.p.d.nodes[k].shadow
         if s != NONE { o.sheets_of(s, k, mut want) }
         o.sheets_of(k, host, mut want)
@@ -340,7 +384,14 @@ fn ranges_of(v: [Tok]) -> Vec<(u32, u32)> {
 
 // Images ---------------------------------------------------------------------------
 
-fn add_url(mut v: Vec<str>, u: str) { if u == "" || u.starts_with("#") { return }
+/// The file and the density of a picture chosen by `image-set()`, which stands before its address.
+fn dense(u: str) -> (str, f64) { if !u.starts_with("\u{4}") { return (u.clone(), 1.0) }
+    let p = split_at(text(u[1..]), "\u{4}")
+    (p.1, if parse_num(p.0) is .Some(v) { v } else { 1.0 }) }
+fn split_at(s: str, m: str) -> (str, str) { let i = s.find(m) catch { _ => return (s.clone(), "") }
+    (s[..i].clone(), s[i + m.len()..].clone()) }
+fn add_url(mut v: Vec<str>, u0: str) { let u = dense(u0).0
+    if u == "" || u.starts_with("#") { return }
     for x in v { if x == u { return } }
     v.push(u.clone()) }
 fn image_urls(mut v: Vec<str>, i: Image) { if i is .Url(u) { add_url(mut v, u) } }
@@ -464,7 +515,7 @@ fn Page.add_one(mut p: Page, url: str, data: [u8]) {
 }
 /// The picture for a style: with `image-orientation: none`, as it is in its file.
 fn Page.pic_as(p: Page, url: str, s: u64) -> u64 {
-    if p.x.st[s].i.img_raw { let i = p.pic("\u{2}$url")
+    if p.x.st[s].i.img_raw { let i = p.pic("\u{2}${dense(url).0}")
         if i != NONE { return i } }
     p.pic(url)
 }
@@ -481,5 +532,16 @@ fn Page.view_box(p: Page, s: u64, w: f64, h: f64) -> (f64, f64, f64, f64) {
         return (x, y, w - r.at(w) - x, h - b.at(h) - y) }
     (0.0, 0.0, 0.0, 0.0)
 }
-pub fn Page.pic(p: Page, url: str) -> u64 { if p.picmap.get_cloned_str(url) is .Some(i) { if p.pics[i].ok { return i } }
+pub fn Page.pic(p: Page, url: str) -> u64 { if url.starts_with("\u{4}") { return p.pic(dense(url).0) }
+    if p.picmap.get_cloned_str(url) is .Some(i) { if p.pics[i].ok { return i } }
     NONE }
+
+/// Whether a `link` to a sheet says that it is CSS, or nothing.
+fn css_type(v: str) -> bool { let t = trim_ws(v)
+    let end = t.len()
+    let i: u64 = 0
+    for c in scalars(t) { if c == 0x3B { end = i
+            break }
+        i += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+    t = trim_ws(t[0..end])
+    t == "" || (t.len() == 8 && lower(t) == "text/css") }

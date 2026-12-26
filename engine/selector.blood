@@ -1,7 +1,7 @@
 /// Selectors: parsing, specificity and matching.
 namespace engine
 
-@derive(Copy, Eq) pub enum SK { Any, Tag, Id, Class, Attr, Is, Where, Not, Has, Nth, NthLast, NthType, NthLastType, Pseudo, Host, Slotted, Never }
+@derive(Copy, Eq) pub enum SK { Any, Tag, Id, Class, Attr, Is, Where, Not, Has, Nth, NthLast, NthType, NthLastType, Pseudo, Host, Slotted, Part, Never }
 
 pub struct Simple {
     k: SK
@@ -33,20 +33,38 @@ pub struct Complex {
 pub fn clone_complex(v: Vec<Complex>) -> Vec<Complex> { v.clone() }
 
 /// Parses a selector list. `parents` replaces `&`. Fails (`.None`) as a whole unless `forgiving`.
-pub fn parse_selectors(t: [Tok], parents: Option<Vec<Complex>>, relative: bool, forgiving: bool) -> Option<Vec<Complex>> {
+pub fn parse_selectors(t: [Tok], parents: Option<Vec<Complex>>, relative: bool, forgiving: bool) -> Option<Vec<Complex>> { parse_list(t, parents, relative, forgiving, false) }
+/// `bare`: `parents` is only for `&`, and nothing stands before a selector without it.
+pub fn parse_list(t: [Tok], parents: Option<Vec<Complex>>, relative: bool, forgiving: bool, bare: bool) -> Option<Vec<Complex>> {
     let out: Vec<Complex> = []
     for r in split_commas(t) {
-        let one = parse_complex(t[r.0..r.1], parents, relative)
+        let one = parse_complex(t[r.0..r.1], parents, relative, bare)
         if one is .Some(c) { out.push(c.clone()) } else if !forgiving { return .None }
     }
     .Some(move out)
 }
 
 fn parent_simple(parents: Option<Vec<Complex>>) -> Simple {
-    if parents is .Some(p) { Simple { k: .Is, sub: p.clone() } } else { Simple { k: .Pseudo, name: "scope" } }
+    if parents is .Some(p) { Simple { k: .Is, sub: p.clone() } } else { root_simple() }
 }
+/// What `&` means outside of any rule: the root of the scope, without weight.
+fn root_simple() -> Simple { Simple { k: .Where, sub: [Complex { comps: [Compound { parts: [Simple { k: .Pseudo, name: "scope", op: 1 }] }], spec: 1 << 20 }] } }
+/// Puts `&` before each selector of a list that starts with a combinator, and with `all` before each one that
+/// does not speak of the root of its scope.
+pub fn from_root(t: [Tok], all: bool) -> Vec<Tok> {
+    let out: Vec<Tok> = []
+    for r in split_commas(t) {
+        if out.len() > 0 { out.push(Tok { k: .Comma }) }
+        let (a, b) = trim_range(t, r.0, r.1)
+        if a < b { let told = !all
+            for i in a..b { if t[i].is_delim('&') || t[i].k == .Colon && i + 1 < b && t[i + 1].is_ident("scope") { told = true } }
+            let comb = t[a].is_delim('>') || t[a].is_delim('+') || t[a].is_delim('~')
+            if comb || !told { out.push(Tok { k: .Delim, c: '&' }) }
+            if !comb && !told { out.push(Tok { k: .Ws }) } }
+        for i in a..b { out.push(t[i].clone()) } }
+    out }
 
-fn parse_complex(t: [Tok], parents: Option<Vec<Complex>>, relative: bool) -> Option<Complex> {
+fn parse_complex(t: [Tok], parents: Option<Vec<Complex>>, relative: bool, bare: bool) -> Option<Complex> {
     let out = Complex {}
     let i: u64 = 0
     let comb: u8 = 0
@@ -55,12 +73,12 @@ fn parse_complex(t: [Tok], parents: Option<Vec<Complex>>, relative: bool) -> Opt
     let has_amp = false
     for x in t { if x.is_delim('&') { has_amp = true } }
     if t[0].is_delim('>') || t[0].is_delim('+') || t[0].is_delim('~') {
-        if !relative && !(parents is .Some(_)) { return .None }
+        if !relative && (bare || !(parents is .Some(_))) { return .None }
         out.comps.push(Compound { parts: [if relative { Simple { k: .Pseudo, name: "scope" } } else { parent_simple(parents) }] })
         comb = t[0].c
         i = 1
         skip_ws(t, mut i)
-    } else if relative || parents is .Some(_) && !has_amp {
+    } else if relative || parents is .Some(_) && !has_amp && !bare {
         out.comps.push(Compound { parts: [if relative { Simple { k: .Pseudo, name: "scope" } } else { parent_simple(parents) }] })
         comb = ' '
     }
@@ -72,7 +90,7 @@ fn parse_complex(t: [Tok], parents: Option<Vec<Complex>>, relative: bool) -> Opt
             if k == .Ws || t[i].is_delim('>') || t[i].is_delim('+') || t[i].is_delim('~') { break }
             if out.pe.len() > 0 && k != .Colon { return .None }
             if k == .Ident || t[i].is_delim('*') || t[i].is_delim('|') {
-                if any && !(c.parts.len() == 1 && c.parts[0].k == .Is) { return .None }
+                if any { return .None }
                 // Namespace prefixes are accepted and ignored.
                 if i + 1 < n && t[i + 1].is_delim('|') && i + 2 < n && (t[i + 2].k == .Ident || t[i + 2].is_delim('*')) { i += 2 }
                 else if t[i].is_delim('|') { i += 1; if i >= n { return .None } }
@@ -123,7 +141,15 @@ fn parse_complex(t: [Tok], parents: Option<Vec<Complex>>, relative: bool) -> Opt
                         let (a, b) = args_of(t, i)
                         let sub = parse_selectors(t[a..b], .None, false, false)
                         if sub is .Some(v) { c.parts.push(Simple { k: .Slotted, sub: v.clone() }) } else { return .None }
-                    } else if (name == "part" || name == "picker") && t[i].k == .Func { c.parts.push(Simple { k: .Never }) }
+                    } else if name == "part" && t[i].k == .Func {
+                        // What follows is about the part; what comes before, about its host.
+                        let (a, b) = args_of(t, i)
+                        let w = ""
+                        for q in t[a..b] { if q.k == .Ident { w.push(q.s); w.push(" ") } else if q.k != .Ws { return .None } }
+                        if w == "" { return .None }
+                        out.comps.push(c.clone())
+                        c = Compound { comb: 'P', parts: [Simple { k: .Part, name: w }] }
+                    } else if name == "picker" && t[i].k == .Func { c.parts.push(Simple { k: .Never }) }
                     else if (name is "before" | "after" | "first-line" | "first-letter" | "marker" | "placeholder" | "backdrop" | "selection" | "file-selector-button" | "cue" | "details-content" | "picker-icon" | "checkmark" | "highlight" | "view-transition" | "grammar-error" | "spelling-error" | "target-text") || name.starts_with("-webkit-") {
                         if out.pe == "details-content" && (name is "before" | "after" | "first-letter") { out.pe = "details-content $name"
                             i = e
@@ -167,13 +193,14 @@ fn simple_spec(s: Simple) -> u64 {
         .Class | .Attr | .Pseudo => if s.name == "scope" && s.k == .Pseudo && s.op == 0 { 0 } else { 1 << 20 },
         .Is | .Not | .Has => max_spec(s.sub),
         .Nth | .NthLast | .NthType | .NthLastType | .Host => (1 << 20) + max_spec(s.sub),
+        .Part => 1,
         .Slotted => 1 + max_spec(s.sub)
     }
 }
 
 fn max_spec(v: Vec<Complex>) -> u64 {
     let m: u64 = 0
-    for c in v { m = umax(m, c.spec) }
+    for c in v { if c.pe.len() == 0 { m = umax(m, c.spec) } }
     m
 }
 
@@ -228,17 +255,17 @@ fn parse_pseudo(name: str) -> Option<Simple> {
 fn parse_pseudo_fn(name: str, t: [Tok], parents: Option<Vec<Complex>>) -> Option<Simple> {
     match name {
         "is" | "where" | "-webkit-any" | "-moz-any" | "matches" => {
-            let l = parse_selectors(t, parents_if_amp(t, parents), false, true)
+            let l = parse_list(t, parents, false, true, true)
             if l is .Some(v) { return .Some(Simple { k: if name == "where" { .Where } else { .Is }, sub: v.clone() }) }
             .None
         }
         "not" => {
-            let l = parse_selectors(t, parents_if_amp(t, parents), false, false)
+            let l = parse_list(t, parents, false, false, true)
             if l is .Some(v) { return .Some(Simple { k: .Not, sub: v.clone() }) }
             .None
         }
         "has" => {
-            let l = parse_selectors(t, .None, true, false)
+            let l = parse_list(t, parents, true, false, true)
             if l is .Some(v) { return .Some(Simple { k: .Has, sub: v.clone() }) }
             .None
         }
@@ -255,7 +282,7 @@ fn parse_pseudo_fn(name: str, t: [Tok], parents: Option<Vec<Complex>>) -> Option
             let s = Simple { k: match name { "nth-child" => .Nth, "nth-last-child" => .NthLast, "nth-of-type" => .NthType, _ => .NthLastType }, a, b }
             if of < t.len() {
                 if !(name == "nth-child" || name == "nth-last-child") { return .None }
-                let l = parse_selectors(t[of + 1..], .None, false, false)
+                let l = parse_list(t[of + 1..], parents, false, false, true)
                 if l is .Some(v) { s.sub = v.clone() } else { return .None }
             }
             .Some(move s)
@@ -269,11 +296,6 @@ fn parse_pseudo_fn(name: str, t: [Tok], parents: Option<Vec<Complex>>) -> Option
         }
         _ => .None
     }
-}
-
-fn parents_if_amp(t: [Tok], parents: Option<Vec<Complex>>) -> Option<Vec<Complex>> {
-    for x in t { if x.is_delim('&') { return parents.clone() } }
-    .None
 }
 
 /// `an+b`: ok, a, b.
@@ -326,8 +348,10 @@ fn parse_anb(t: [Tok]) -> (bool, i64, i64) {
 
 /// Everything a match needs to know besides the selector.
 pub struct MatchCx {
-    /// `:scope` for relative selectors.
+    /// Where relative selectors start.
     scope: u64 = NONE
+    /// `:scope`: the root of the innermost `@scope`, or NONE for the document.
+    root: u64 = NONE
     /// Shadow host of the sheet being matched.
     host: u64 = NONE
     /// Inside `:has()`, where links already seen do not show.
@@ -375,7 +399,24 @@ fn match_from(d: Dom, n: u64, c: Complex, at: u64, cx: MatchCx) -> bool {
     if !match_compound(d, n, c.comps[at], cx) { return false }
     if at == 0 { return true }
     match c.comps[at].comb {
-        '>' => { let p = up(d, n, cx, c.comps[at - 1]); p != NONE && match_from(d, p, c, at - 1, cx) }
+        'P' => { // Names go out from tree to tree through `exportparts`.
+            let want: str = ""
+            for s in c.comps[at].parts { if s.k == .Part { want = s.name.clone() } }
+            let all = split_ws(want)
+            let has: Vec<str> = []
+            for w in split_ws(d.attr_or(n, "part", "")) { has.push(w.clone()) }
+            let h = shadow_host_of(d, n)
+            while h != NONE && has.len() > 0 {
+                if all.all({ w => has.any({ q => q == w }) }) && (h == cx.host || shadow_host_of(d, h) == cx.host) && match_from(d, h, c, at - 1, cx) { return true }
+                let next: Vec<str> = []
+                for e in std.text.split(d.attr_or(h, "exportparts", ""), ",") { let z: Vec<str> = []
+                    for q in std.text.split(e, ":") { z.push(trim_ws(q).clone()) }
+                    if z.len() > 0 && has.any({ q => q == z[0] }) { next.push(z[z.len() - 1].clone()) } }
+                has = move next
+                h = shadow_host_of(d, h) }
+            false
+        }
+        '>' => { let p = up(d, n, cx); p != NONE && match_from(d, p, c, at - 1, cx) }
         '+' => { let p = sibling(d, n, true); p != NONE && match_from(d, p, c, at - 1, cx) }
         '~' => {
             let p = sibling(d, n, true)
@@ -384,29 +425,54 @@ fn match_from(d: Dom, n: u64, c: Complex, at: u64, cx: MatchCx) -> bool {
             false
         }
         _ => {
-            let p = up(d, n, cx, c.comps[at - 1])
+            let p = up(d, n, cx)
             while p != NONE { if match_from(d, p, c, at - 1, cx) { return true }
-                p = up(d, p, cx, c.comps[at - 1]) }
+                p = up(d, p, cx) }
             false
         }
     }
 }
 
-/// Parent element; at the top of a shadow tree this is the host, for `:host` only.
-fn up(d: Dom, n: u64, cx: MatchCx, want: Compound) -> u64 {
+/// Parent element; at the top of a shadow tree this is the host, which only `:host` sees.
+fn up(d: Dom, n: u64, cx: MatchCx) -> u64 {
     let p = el_parent(d, n)
     if cx.host != NONE && n == cx.host { return NONE }
     if p != NONE || cx.host == NONE { return p }
-    for s in want.parts { if s.k == .Host || cx.scope == cx.host && s.k == .Pseudo && s.name == "scope" { return cx.host } }
-    NONE
+    cx.host
 }
 
-fn match_compound(d: Dom, n: u64, c: Compound, cx: MatchCx) -> bool {
-    if cx.host != NONE && n == cx.host {
-        let h = false
-        for s in c.parts { if s.k == .Host || cx.scope == n && s.k == .Pseudo && s.name == "scope" { h = true } }
-        if !h { return false }
+/// The host has no features of its own from inside: 1 matches, 0 does not, 2 when nothing can be said.
+fn host_says(d: Dom, s: Simple, cx: MatchCx) -> u8 {
+    if s.k is .Is | .Where | .Not {
+        let no = false
+        for c in s.sub {
+            if c.pe.len() > 0 { continue }
+            let q = host_all(d, c.comps[c.comps.len() - 1], cx)
+            // Nothing stands above the host.
+            if q == 1 && c.comps.len() > 1 { q = 0 }
+            if q == 1 { return if s.k == .Not { 0 } else { 1 } }
+            if q == 0 { no = true }
+        }
+        return if !no { 2 } else if s.k == .Not { 1 } else { 0 }
     }
+    if s.k is .Host | .Has | .Part { return if match_simple(d, cx.host, s, cx) { 1 } else { 0 } }
+    if s.k == .Pseudo && s.name == "scope" { if (if s.op == 0 { cx.scope } else { cx.root }) == cx.host { return 1 }
+        if cx.root != NONE { return 0 } }
+    2
+}
+fn host_all(d: Dom, c: Compound, cx: MatchCx) -> u8 {
+    let r: u8 = 1
+    let only_has = true
+    for s in c.parts {
+        let q = host_says(d, s, cx)
+        if q == 2 { return 2 }
+        if q == 0 { r = 0 }
+        if s.k != .Has { only_has = false }
+    }
+    if only_has { 2 } else { r }
+}
+fn match_compound(d: Dom, n: u64, c: Compound, cx: MatchCx) -> bool {
+    if cx.host != NONE && n == cx.host { return host_all(d, c, cx) == 1 }
     for s in c.parts { if !match_simple(d, n, s, cx) { return false } }
     true
 }
@@ -449,6 +515,7 @@ fn match_simple(d: Dom, n: u64, s: Simple, cx: MatchCx) -> bool {
         .Not => !matches_any(d, n, s.sub, cx),
         .Has => { for c in s.sub { if has_match(d, n, c, cx) { return true } }
             false }
+        .Part => true,
         .Host => n == cx.host && (s.sub.len() == 0 || matches_any(d, n, s.sub, MatchCx {})),
         .Slotted => (cx.host == NONE || d.nodes[n].parent == cx.host) && matches_any(d, n, s.sub, MatchCx {}),
         .Nth | .NthLast | .NthType | .NthLastType => {
@@ -500,7 +567,7 @@ fn match_attr(d: Dom, n: u64, s: Simple) -> bool {
 }
 
 fn has_match(d: Dom, n: u64, c: Complex, cx: MatchCx) -> bool {
-    let sub = MatchCx { scope: n, host: cx.host, has: true }
+    let sub = MatchCx { scope: n, root: cx.root, host: cx.host, has: true }
     let sib = c.comps.len() > 1 && (c.comps[1].comb == '+' || c.comps[1].comb == '~')
     if sib {
         let k = sibling(d, n, false)
@@ -559,7 +626,7 @@ fn dir_of(d: Dom, n: u64) -> str {
         if d.nodes[p].kind == .Element {
             let v = lower(d.attr_or(p, "dir", ""))
             if v == "ltr" || v == "rtl" { return v }
-            if v == "auto" || v == "" && d.is_tag(p, "bdi") { return if auto_dir(d.text_of(p)) == 1 { "rtl" } else { "ltr" } }
+            if v == "auto" || d.is_tag(p, "bdi") { return if auto_dir_of(d, p) == 1 { "rtl" } else { "ltr" } }
         }
         p = d.nodes[p].parent
     }
@@ -580,7 +647,8 @@ fn match_pseudo(d: Dom, n: u64, s: Simple, cx: MatchCx) -> bool {
     let tag = d.nodes[n].tag.clone()
     match s.name {
         "root" => d.nodes[n].parent == 0,
-        "scope" => if cx.scope != NONE { n == cx.scope } else { d.nodes[n].parent == 0 },
+        "scope" => { let r = if s.op == 0 { cx.scope } else { cx.root }
+            if r != NONE { n == r } else { d.nodes[n].parent == 0 } }
         "empty" => {
             for k in d.nodes[n].kids { if d.nodes[k].kind == .Element || d.nodes[k].kind == .Text && d.nodes[k].text.len() > 0 { return false } }
             true

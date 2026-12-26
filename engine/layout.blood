@@ -9,9 +9,13 @@ namespace engine
     m: [Len; 4], p: [Len; 4], b: [f64; 4]
     bb: bool, ratio: f64, rauto: bool
     disp: Disp, pos: Pos, float: u8, clear: u8, rtl: bool
-    bfc: bool, js: Al, as_: Al, orth: bool, scrollx: bool, scrolly: bool, cont: u8, cisw: f64, cish: f64
+    bfc: bool, math: bool = false, js: Al, as_: Al, orth: bool, scrollx: bool, scrolly: bool, cont: u8, cisw: f64, cish: f64
     /// Margins of the browser's own sheet: top (1), bottom (2).
     own: u8 = 0
+    /// Whether these are the axes of vertical lines.
+    turned: bool = false
+    /// Whether its own lines run along those around but stack or read the other way.
+    other: bool = false
 }
 
 @derive(Copy) pub struct Cs {
@@ -31,6 +35,8 @@ namespace engine
     auto_h: bool = false, own: bool = false
     /// `fh` counts what is repeated from column to column.
     raw: bool = false
+    /// How far a sign of a formula has to reach: above and below the baseline, then 1; or its width, then 2 in the third place.
+    grow: [f64; 3] = [0.0; 3]
 }
 /// Result of a layout, kept for the next time it is asked.
 @derive(Copy) pub struct Memo { cs: Cs, r: [f64; 4] }
@@ -63,6 +69,11 @@ pub struct Page {
     hollow: u64 = NONE
     /// A box measured with this border-box height, which its container gives it.
     fixb: u64 = NONE
+    /// Item measured without its size across its own lines, and item measured at its narrowest.
+    ask: u64 = NONE
+    ask_min: u64 = NONE
+    /// Where the line in hand would have been, had it not gone under floats.
+    lead: Vec<(f64, (f64, f64))> = []
     fixh: f64 = 0.0
     /// Addresses the page needs and does not have yet.
     want: Vec<str> = []
@@ -152,6 +163,15 @@ pub struct Page {
     /// Whether something filters what is behind it.
     backs: bool = false
     no_back: bool = false
+    /// Whether a style has an outline.
+    outs: bool = false
+    /// Set while only the outlines of what a context holds are drawn, after all of its text.
+    rim: bool = false
+    /// Split inlines being painted as one, and whether the pieces of the next one are painted alone.
+    whole: Vec<u64> = []
+    solo: bool = false
+    /// Split inlines being painted column by column.
+    busy: Vec<u64> = []
     /// Boxes that have nothing in the part being drawn, nor what they hold. Empty when that is not known.
     hid: Vec<bool> = []
     fvw: f64 = 0.0
@@ -188,7 +208,7 @@ fn Page.geo(p: Page, b: u64, wm: u8) -> Geo {
     let bw: [f64; 4] = [p.x.st[s].bwidth(0), p.x.st[s].bwidth(1), p.x.st[s].bwidth(2), p.x.st[s].bwidth(3)]
     let m = p.x.st[s].margin
     let pd = p.x.st[s].pad
-    if p.t.b[b].cut_l || p.t.b[b].cut_r {
+    if (p.t.b[b].cut_l || p.t.b[b].cut_r) && !p.x.st[s].bdeco_clone {
         let rt = p.x.st[s].i.rtl
         let l = if rt { p.t.b[b].cut_r } else { p.t.b[b].cut_l }
         let r = if rt { p.t.b[b].cut_l } else { p.t.b[b].cut_r }
@@ -202,7 +222,7 @@ fn Page.geo(p: Page, b: u64, wm: u8) -> Geo {
     let pd_ = if up == NONE { Disp.Block } else { p.x.st[p.t.b[up].st].disp }
     let item = up != NONE && pd_ is .Flex | .InlineFlex | .Grid | .InlineGrid
     let own = if txt || inl || tab_part(d) { wm } else { p.x.st[s].i.wm }
-    let ct = p.x.st[s].contain | match p.x.st[s].ctype { 1 => 2, 2 => 1, _ => 0 } | if p.x.st[s].cv_hidden { 29 } else { 0 }
+    let ct = p.x.st[s].contain | (if d is .Table | .InlineTable { 0 } else { match p.x.st[s].ctype { 1 => 2, 2 => 1, _ => 0 } }) | if p.x.st[s].cv_hidden { 29 } else { 0 }
     let bfc = !txt && !inl && (up == NONE || item || p.x.st[s].is_oof() || !(d is .Block) || ox is .Hidden | .Scroll | .Auto || oy is .Hidden | .Scroll | .Auto || (ct & 12) != 0 || p.x.st[s].ncol > 0 || !p.x.st[s].colw.is_auto() || p.x.st[s].ac != .Normal || p.t.b[b].k == .Repl || own != wm || p.x.st[s].span_all || p.x.st[s].ctype != 0 || p.t.b[b].ctl == 9)
     let gw = p.x.st[s].w
     let gh = p.x.st[s].h
@@ -225,9 +245,10 @@ fn Page.geo(p: Page, b: u64, wm: u8) -> Geo {
         m: rot_len(m, wm), p: rot_len(pd, wm), b: rot_f(bw, wm)
         bb: p.x.st[s].border_box, ratio: if tab_part(d) || d == .Cell { 0.0 } else if v && r > 0.0 { 1.0 / r } else { r }, rauto: p.x.st[s].ratio_auto
         disp: d, pos: p.x.st[s].pos, float: p.x.st[s].float, clear: p.x.st[s].clear, rtl: p.x.st[s].i.rtl
-        bfc, js: p.x.st[s].js, as_: p.x.st[s].as_, orth: !txt && !inl && (own != 0) != v, scrollx: p.t.b[b].ctl != 1 && ox is .Hidden | .Scroll | .Auto, scrolly: p.t.b[b].ctl != 1 && oy is .Hidden | .Scroll | .Auto
+        bfc, math: p.x.st[s].math && !txt && !inl && d is .Flex | .InlineFlex, js: p.x.st[s].js, as_: p.x.st[s].as_, orth: !txt && !inl && (own != 0) != v, scrollx: p.t.b[b].ctl != 1 && ox is .Hidden | .Scroll | .Auto, scrolly: p.t.b[b].ctl != 1 && oy is .Hidden | .Scroll | .Auto
         cont: ct, cisw: cis(if v { p.x.st[s].cis_h } else { p.x.st[s].cis_w }), cish: cis(if v { p.x.st[s].cis_w } else { p.x.st[s].cis_h })
         own: if p.d.quirks { let q = p.x.st[s].own_margin; (if (q & side_bit(ROT[wm.to_u64()][0])) != 0 { 1u8 } else { 0 }) + (if (q & side_bit(ROT[wm.to_u64()][2])) != 0 { 2u8 } else { 0 }) } else { 0 }
+        turned: v, other: v && own != 0 && own != wm && ROT[own.to_u64()][0] * 4 + ROT[own.to_u64()][3] != ROT[wm.to_u64()][0] * 4 + ROT[wm.to_u64()][3]
     }
 }
 fn cis(l: Len) -> f64 { if l.k == .Px { l.t[0] } else { 0.0 } }
@@ -300,6 +321,7 @@ fn Page.lay_root(mut p: Page) {
     let fl = Floats {}
     if p.x.st[p.t.b[r].st].is_abs() { p.place_abs(r)
         p.positioned(r)
+        if p.snaps() { p.snap_all(r) }
         p.sticky(r)
         p.extent()
         return }
@@ -316,6 +338,7 @@ fn Page.lay_root(mut p: Page) {
     p.phys(r)
     p.rel(r)
     p.positioned(r)
+    if p.snaps() { p.snap_all(r) }
     p.sticky(r)
     p.extent()
 }
@@ -492,10 +515,11 @@ fn Page.lay(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
     }
     p.lay_now(b, cs, mut fl, bx, by)
 }
-fn same_cs(a: Cs, b: Cs, x: Bx) -> bool { a.aw == b.aw && a.pw == b.pw && a.ph == b.ph && a.fw == b.fw && a.fh == b.fh && a.fhd == b.fhd && a.shrink == b.shrink && a.ah == b.ah && a.own == b.own && a.auto_h == x.now_auto }
+fn same_cs(a: Cs, b: Cs, x: Bx) -> bool { a.aw == b.aw && a.pw == b.pw && a.ph == b.ph && a.fw == b.fw && a.fh == b.fh && a.fhd == b.fhd && a.shrink == b.shrink && a.ah == b.ah && a.own == b.own && a.grow[2] == b.grow[2] && a.grow[0] == b.grow[0] && a.grow[1] == b.grow[1] && a.auto_h == x.now_auto }
 /// `lay_now` without line clamping.
 fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
     if p.g[b].orth { p.lay_orth(b, cs); return }
+    if p.g[b].other { p.lay_other(b, cs); return }
     p.edges(b, cs.pw)
     p.t.b[b].laid = true
     if p.t.b[b].k == .Repl { p.replaced(b, cs); return }
@@ -507,6 +531,9 @@ fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
         p.roof = NOBASE
         p.table(b, cs)
         p.roof = roof0
+        if p.t.b[b].node != NONE && p.d.nodes[p.t.b[b].node].ns == .Math { // Its middle is on the axis of the formula.
+            p.t.b[b].base = lu(p.t.b[b].h / 2.0) + p.maxis(p.t.b[b].st)
+            p.t.b[b].last = p.t.b[b].base }
         return }
     let w = p.width_of(b, cs)
     let e = p.t.b[b].eh()
@@ -570,7 +597,8 @@ fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
                 p.roof = if p.roof > NOBASE { fmin(p.roof, r) } else { r }
                 if p.x.st[s].ovy == .Clip { p.lid = if p.lid > NOBASE { fmin(p.lid, at0 + v) } else { at0 + v } } } } }
     let low_flex: f64 = -1.0
-    if disp is .Flex | .InlineFlex { content = p.flex(b, cw, ch, cs)
+    if p.g[b].math { content = p.math(b, cw, ch, cs) }
+    else if disp is .Flex | .InlineFlex { content = p.flex(b, cw, ch, cs)
         // A height from the ratio gives way to the content.
         if from_ratio && p.g[b].minh.is_auto() && !p.g[b].scrolly && !p.g[b].scrollx && !(p.x.st[s].fdir >= 2 && p.x.st[s].fwrap != 0) {
             // On a single row, what is stretched has the height of the ratio already.
@@ -645,9 +673,9 @@ fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
         if clone_ && cs.fh < 0.0 && hd >= 0.0 && p.g[b].bb && p.g[b].h.is_len() { // The size given takes in what is repeated.
             let _ = p.fr[n].ins.try_pop()
             let y = if bfc { 0.0 } else { by }
-            if p.fr[n].ins.len() > 0 { h = p.fadv(y, h) - y }
+            if p.fr[n].bent() { h = p.fadv(y, h) - y }
             p.fr[n].ins.push([0.0; 4]) }
-        else if p.fr[n].ins.len() > 0 && !cs.raw && (cs.fh >= 0.0 || hd >= 0.0 || h > nat + 0.001) && !p.mono(b) { let y = (if bfc { 0.0 } else { by }) + oy
+        else if p.fr[n].bent() && !cs.raw && (cs.fh >= 0.0 || hd >= 0.0 || h > nat + 0.001) && !p.mono(b) { let y = (if bfc { 0.0 } else { by }) + oy
             h += p.fadv(y, h - e) - y - (h - e) }
         if clone_ { let _ = p.fr[n].ins.try_pop() }
         p.fend = fend }
@@ -707,14 +735,19 @@ fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
 /// In quirks mode the root and the body are at least as tall as the window.
 fn Page.quirk_fill(mut p: Page, b: u64) -> f64 {
     let rt = p.t.root
-    if p.t.b[rt].node == NONE || p.wm(rt) != 0 { return -1.0 }
-    let m = p.margins(rt, p.in_w())
-    let f = p.vh - m[0] - m[2]
+    if p.t.b[rt].node == NONE { return -1.0 }
+    let v = p.wm(rt) != 0
+    let along = if v { p.vh } else { p.in_w() }
+    let m = p.margins(rt, along)
+    let f = (if v { p.in_w() } else { p.vh }) - m[0] - m[2]
     if b == rt { return f }
-    if p.t.b[b].parent != rt || p.t.b[b].node == NONE || p.d.nodes[p.t.b[b].node].tag != "body" || p.t.b[b].pseudo || p.wm(b) != 0 { return -1.0 }
+    if p.t.b[b].parent != rt || p.t.b[b].node == NONE || p.d.nodes[p.t.b[b].node].tag != "body" || p.t.b[b].pseudo || (p.wm(b) != 0) != v { return -1.0 }
     if p.g[b].float != 0 || p.g[b].pos is .Absolute | .Fixed || !(p.g[b].disp is .Block | .FlowRoot | .Flex | .Grid) { return -1.0 }
-    let o = p.margins(b, p.in_w())
-    f - p.t.b[rt].eh() - o[0] - o[2]
+    let o = p.margins(b, along)
+    let e = p.t.b[rt].eh()
+    // The body fills a root that has a height of its own.
+    if p.g[rt].h.is_len() && !p.g[rt].h.has_pct() { return fmax(p.g[rt].h.at(0.0) - (if p.g[rt].bb { e } else { 0.0 }), 0.0) - o[0] - o[2] }
+    f - e - o[0] - o[2]
 }
 
 /// Position of the legend among the children of a fieldset.
@@ -791,6 +824,9 @@ fn Page.lay_orth(mut p: Page, b: u64, cs: Cs) {
     let own = p.x.st[p.t.b[b].st].i.wm
     let keep = p.g[b]
     p.g[b] = p.geo(b, own)
+    if p.t.b[b].nob { p.g[b].b = rot_f(unrot_f(keep.b, out), own) }
+    if p.ask == b { p.g[b].h = lk(.Auto); p.g[b].minh = lk(.Auto); p.g[b].maxh = lk(.None) }
+    if p.ask_min == b { p.g[b].w = lk(.MinC); p.g[b].minw = lk(.Auto); p.g[b].maxw = lk(.None) }
     p.g[b].orth = false
     p.g[b].bfc = true
     // An item of a grid whose rows are not known yet takes the room it wants.
@@ -806,6 +842,9 @@ fn Page.lay_orth(mut p: Page, b: u64, cs: Cs) {
         p.g[b].w = v }
     if p.g[b].minw.has_pct() { p.g[b].minw = if cs.ph < 0.0 { px(0.0) } else { px(p.g[b].minw.at(cs.ph)) } }
     if p.g[b].maxw.has_pct() { p.g[b].maxw = if cs.ph < 0.0 { lk(.None) } else { px(p.g[b].maxw.at(cs.ph)) } }
+    if p.g[b].maxw.k == .Stretch && (cs.ah >= 0.0 || cs.ph >= 0.0) { let q = p.margins(b, cs.pw)
+        let e = p.g[b].b[1] + p.g[b].b[3] + p.g[b].p[1].at(0.0) + p.g[b].p[3].at(0.0)
+        p.g[b].maxw = px(fmax(room - q[1] - q[3] - (if p.g[b].bb { 0.0 } else { e }), 0.0)) }
     let fl = Floats {}
     let mm = (p.t.b[b].mmin, p.t.b[b].mmax)
     p.t.b[b].mmin = p.t.b[b].omin
@@ -835,6 +874,25 @@ fn Page.lay_orth(mut p: Page, b: u64, cs: Cs) {
     p.t.b[b].mb = Strut {}.with(p.t.b[b].mar[2], (p.g[b].own & 2) != 0)
     p.g[b] = keep
 }
+
+/// Lays out a box with the edges as its own lines see them, then turns these back.
+fn Page.lay_other(mut p: Page, b: u64, cs: Cs) {
+    let own = p.x.st[p.t.b[b].st].i.wm
+    let up = p.t.b[b].parent
+    let out = if up == NONE || p.g[b].pos is .Absolute | .Fixed { 0 } else { p.wm(up) }
+    let keep = p.g[b]
+    let q = p.geo(b, own)
+    if p.t.b[b].nob { q.b = rot_f(unrot_f(keep.b, out), own) }
+    q.w = keep.w; q.h = keep.h; q.minw = keep.minw; q.minh = keep.minh; q.maxw = keep.maxw; q.maxh = keep.maxh
+    q.bfc = true
+    p.g[b] = q
+    let fl = Floats {}
+    p.lay_box(b, cs, mut fl, 0.0, 0.0)
+    p.g[b] = keep
+    p.t.b[b].pad = rot_f(unrot_f(p.t.b[b].pad, own), out)
+    p.t.b[b].bor = rot_f(unrot_f(p.t.b[b].bor, own), out)
+    p.t.b[b].mar = rot_f(unrot_f(p.t.b[b].mar, own), out)
+    p.t.b[b].mb = Strut {}.with(p.t.b[b].mar[2], (p.g[b].own & 2) != 0) }
 
 /// Moves the content of a block by `align-content`.
 fn Page.align_content(mut p: Page, b: u64, content: f64, room: f64) {
@@ -956,6 +1014,17 @@ fn Page.top_margins(mut p: Page, b: u64, cw: f64, ph: f64, fl: Floats, by: f64, 
     (s, seen, false)
 }
 
+/// Notes the floats at the start of the next columns that box `b`, laid out at `y`, has to go on under. Whether there are any.
+fn Page.dig(mut p: Page, b: u64, fl: Floats, y: f64, x0: f64, x1: f64) -> bool { let z = p.fat(y)
+    if z.1 > 1.0e8 || y + p.t.b[b].h <= z.1 + 0.004 || p.mono(b) { return false }
+    let n = p.fr.len() - 1
+    let some = false
+    let o = p.foff()
+    for f in fl.v { if f.y0 > z.1 - 0.004 && f.y1 > f.y0 && f.x0 < x1 - 0.004 && f.x1 > x0 + 0.004 { p.fr[n].holes.push([o + f.y0, o + f.y1])
+            some = true } }
+    some }
+fn Page.fill(mut p: Page) { let n = p.fr.len() - 1
+    p.fr[n].holes = [] }
 fn Floats.clear_y(f: Floats, side: u8) -> f64 { let y: f64 = -1.0e9
     for q in f.v { if q.ini { continue }
         if q.left && (side & 1) != 0 || !q.left && (side & 2) != 0 { y = fmax(y, q.y1) } }
@@ -1261,6 +1330,8 @@ fn Page.flow(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by:
                     start = false }
                 else if prev != NONE && !start && (by + y > z.1 && !p.past_end(prev) || by + y > z.0 + 0.004 && p.break_at(k, false) != 1 && p.break_at(prev, true) != 1 && p.top_edge(k, cw) > 0.0 && by + y + p.top_edge(k, cw) > z.1 + 0.004) { late = by + y - z.1
                     y = fmax(p.fnx(z.1) - by, cur) } } }
+        if fon && !fresh { let d = p.under_hole(by + y)
+            if d > 0.0 { y += d; start = false } }
         if head != NONE { snaps[head].y = y
             if (prev != NONE || cleared) && !cut_now && !p.nothing(k) && by + y > p.fat(by + y).0 + 0.004 { let n = p.fr.len() - 1
                 p.fr[n].may = p.fr[n].off + by + y
@@ -1281,7 +1352,7 @@ fn Page.flow(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by:
             let own = Floats {}
             let g: u64 = 0
             p.edges(k, cw)
-            let auto = p.g[k].w.is_auto() && p.t.b[k].k != .Repl && !(p.g[k].disp is .Table | .InlineTable)
+            let auto = p.g[k].w.is_auto() && !p.g[k].orth && p.t.b[k].k != .Repl && !(p.g[k].disp is .Table | .InlineTable)
             // Sizes that fill the room take what floats leave.
             let fills = p.g[k].w.k == .Stretch || p.g[k].minw.k == .Stretch || p.g[k].maxw.k == .Stretch
             while g < 1000 {
@@ -1289,8 +1360,9 @@ fn Page.flow(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by:
                 let sp = fl.box_span(by + y, by + y, bx, bx + cw)
                 let l = sp.0 - bx
                 let r = sp.1 - bx
-                let ml = if l <= 0.0 { m[3] } else { fmax(l, m[3]) }
-                let mr = if r >= cw { cw - m[1] } else { fmin(r, cw - m[1]) }
+                // Where there is a float, margins do not reach out of the room on the other side either.
+                let ml = if l <= 0.0 && r >= cw { m[3] } else { fmax(l, m[3]) }
+                let mr = if r >= cw && l <= 0.0 { cw - m[1] } else { fmin(r, cw - m[1]) }
                 let c2 = cs
                 if fills { c2.aw = fmax(mr - ml, 0.0) + m[1] + m[3] }
                 if auto { c2.fw = p.clamp_w(k, fmax(mr - ml, 0.0), cs)
@@ -1303,11 +1375,14 @@ fn Page.flow(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by:
                 let sp2 = fl.box_span(by + y, end, bx, bx + cw)
                 let w = p.t.b[k].w
                 let fit = w <= sp2.1 - bx - (if sp2.1 >= bx + cw && !auto && !fills { 0.0 } else { fmax(m[1] - (bx + cw - sp2.1), 0.0) }) - (if sp2.0 <= bx && !auto && !fills && sp2.1 >= bx + cw { 0.0 } else { fmax(sp2.0 - bx, m[3]) }) + 0.001 || auto && w == 0.0 && sp2.1 <= sp2.0
-                if fit || sp2.0 <= bx && sp2.1 >= bx + cw { avl = if sp2.0 <= bx { 0.0 } else { fmax(sp2.0 - bx, m[3]) - m[3] }; avr = if sp2.1 >= bx + cw { cw } else { fmin(sp2.1 - bx, cw - m[1]) + m[1] }
+                if fit || sp2.0 <= bx && sp2.1 >= bx + cw { avl = if sp2.0 <= bx && sp2.1 >= bx + cw { 0.0 } else { fmax(sp2.0 - bx, m[3]) - m[3] }; avr = if sp2.1 >= bx + cw { cw } else { fmin(sp2.1 - bx, cw - m[1]) + m[1] }
                     if auto && !fit { p.lay(k, c2, mut own, 0.0, 0.0) }
+                    if fon && p.dig(k, fl, by + y, bx + avl, bx + avl + p.t.b[k].w) { p.nx(by + y)
+                        p.lay(k, c2, mut own, 0.0, 0.0)
+                        p.fill() }
                     break }
                 if (auto || fills || p.g[k].w.is_auto() && p.g[k].disp == .Table) && sp2 != sp && sp2.1 - sp2.0 >= p.t.b[k].ew() { p.minmax(k)
-                    if fills || p.t.b[k].mmin <= sp2.1 - sp2.0 { let c3 = cs
+                    if fills || !(p.g[k].disp is .Table | .InlineTable) || p.t.b[k].mmin <= sp2.1 - sp2.0 { let c3 = cs
                         let mw = fmin(sp2.1 - bx, cw - m[1]) - fmax(sp2.0 - bx, m[3])
                         if fills { c3.aw = mw + m[1] + m[3] } else { c3.fw = p.clamp_w(k, mw, cs) }
                         p.lay(k, c3, mut own, 0.0, 0.0)
@@ -1445,9 +1520,9 @@ fn Page.flow(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by:
         held = false
         fresh = fon && p.fresh && !p.g[k].bfc && p.t.b[k].k == .Block
         if p.t.b[b].base == NOBASE && p.t.b[k].base > NOBASE { p.t.b[b].base = oy + y + p.t.b[k].base }
-        else if p.t.b[b].base == NOBASE && p.g[b].disp == .Cell && (p.g[k].scrolly || p.g[k].scrollx) { p.t.b[b].base = oy + y + p.t.b[k].h }
+        else if p.t.b[b].base == NOBASE && p.g[b].disp == .Cell && !p.g[k].orth && (p.g[k].scrolly || p.g[k].scrollx) { p.t.b[b].base = oy + y + p.t.b[k].h }
         // A box that scrolls counts by its lower margin edge, whatever it holds.
-        if p.g[k].scrolly || p.g[k].scrollx { p.t.b[b].last = oy + y + p.t.b[k].h + fmax(p.t.b[k].mar[2], 0.0); p.t.b[b].tlast = false }
+        if !p.g[k].orth && (p.g[k].scrolly || p.g[k].scrollx) { p.t.b[b].last = oy + y + p.t.b[k].h + fmax(p.t.b[k].mar[2], 0.0); p.t.b[b].tlast = false }
         else if p.t.b[k].last > NOBASE { p.t.b[b].last = oy + y + p.t.b[k].last
             p.t.b[b].tlast = p.g[k].disp == .Table || p.t.b[k].tlast }
         any = true
@@ -1567,6 +1642,8 @@ fn Page.natural_1(p: Page, b: u64) -> (f64, f64, f64) {
             let i = p.pic_as(p.t.b[b].url, s)
             if i != NONE { let vb = p.view_box(s, p.pics[i].w, p.pics[i].h)
                 if vb.2 > 0.0 && vb.3 > 0.0 { return (vb.2, vb.3, vb.2 / vb.3) }
+                let k = dense(p.t.b[b].url).1
+                if k != 1.0 { return (if p.pics[i].w > 0.0 { p.pics[i].w / k } else { p.pics[i].w }, if p.pics[i].h > 0.0 { p.pics[i].h / k } else { p.pics[i].h }, p.pics[i].ratio) }
                 return (p.pics[i].w, p.pics[i].h, p.pics[i].ratio) }
             (0.0, 0.0, 0.0) }
         .Svg => svg_natural(p.d, n)
@@ -1578,7 +1655,9 @@ fn Page.natural_1(p: Page, b: u64) -> (f64, f64, f64) {
         .Iframe => (300.0, 150.0, 0.0)
         .Audio => (300.0, 54.0, 0.0)
         .Check | .Radio => (13.0, 13.0, 0.0)
-        .Range => (129.0, 16.0, 0.0)
+        .Range => { // With a list, there is room under it for marks.
+            let id = p.d.attr_or(p.t.b[b].node, "list", "")
+            (129.0, if id != "" && p.d.is_tag(p.d.id_of(id), "datalist") { 22.0 } else { 16.0 }, 0.0) }
         // Their size is all in their style.
         .Progress | .Meter => (0.0, 0.0, 0.0)
         .Color => (6.0, 10.0, 0.0)
@@ -1593,7 +1672,7 @@ fn Page.repl_size(mut p: Page, b: u64, cs: Cs) -> (f64, f64) {
     let (nw, nh, nr) = p.natural(b)
     let up = p.t.b[b].parent
     if p.t.b[b].rk == .Range && p.t.b[b].k == .Repl && p.x.st[p.t.b[b].st].i.wm != 0 { let t = nw; nw = nh; nh = t }
-    if up != NONE && p.wm(up) != 0 && !(p.g[b].pos is .Absolute | .Fixed) { let t = nw; nw = nh; nh = t; if nr > 0.0 { nr = 1.0 / nr } }
+    if p.g[b].turned { let t = nw; nw = nh; nh = t; if nr > 0.0 { nr = 1.0 / nr } }
     if (p.g[b].cont & 1) != 0 { nw = p.g[b].cisw; nh = p.g[b].cish; nr = 0.0 }
     let r = nr
     if p.g[b].ratio > 0.0 && (!p.g[b].rauto || nr <= 0.0) { r = p.g[b].ratio }
@@ -1763,7 +1842,7 @@ fn Page.minmax_now(mut p: Page, b: u64, mh: f64) {
         lo = if p.g[b].w.has_pct() { -p.arrow_room(b) } else { hi } }
     else {
         let r = match p.g[b].disp {
-            .Flex | .InlineFlex => p.flex_mm(b), .Grid | .InlineGrid => p.grid_mm(b), .Table | .InlineTable => p.table_mm(b),
+            .Flex | .InlineFlex => if p.g[b].math { p.math_mm(b) } else { p.flex_mm(b) }, .Grid | .InlineGrid => p.grid_mm(b), .Table | .InlineTable => p.table_mm(b),
             _ => if p.t.b[b].inl { p.inline_mm(b) } else { p.flow_mm(b) }
         }
         lo = r.0
@@ -1903,6 +1982,12 @@ fn Page.phys(mut p: Page, b: u64) {
     let w = if wm == 0 { p.t.b[b].w } else { p.t.b[b].h }
     let h = if wm == 0 { p.t.b[b].h } else { p.t.b[b].w }
     p.phys_kids(b, wm, w, h)
+    if wm != 0 { for i in 0..p.t.b[b].cb.len() { let q = p.t.b[b].cb[i]
+            p.t.b[b].cb[i].x = if wm is 1 | 3 { h - q.y - q.h } else { q.y }
+            p.t.b[b].cb[i].y = if wm == 4 { w - q.x - q.w } else { q.x }
+            p.t.b[b].cb[i].w = q.h
+            p.t.b[b].cb[i].h = q.w
+            p.t.b[b].cb[i].horiz = !q.horiz } }
     let m = p.t.b[b].mark
     if m != NONE { p.to_phys(m, wm, w, h); p.phys(m) }
 }
@@ -1935,13 +2020,22 @@ fn Page.rel(mut p: Page, k: u64) {
         let q = p.t.b[k].parent
         while q != NONE && p.t.b[q].k == .Inline { let z = p.t.b[q].st
             if p.x.st[z].pos == .Relative { let u = p.up(k)
-                let r = p.rel_shift_of(z, p.cb_size(k).0, -1.0, p.wm(u), p.x.st[p.t.b[u].st].i.rtl)
+                let r = p.rel_shift_of(z, p.cb_size(k).0, p.cb_size(k).1, p.wm(u), p.x.st[p.t.b[u].st].i.rtl)
                 p.t.b[k].rx += r.0
                 p.t.b[k].ry += r.1 }
             q = p.t.b[q].parent }
         if p.t.b[k].gi != NONE { let u = p.up(k)
             let r = p.with_cut(k, p.cb_size(k).0, p.x.st[p.t.b[u].st].i.rtl)
             if p.wm(u) == 0 { p.t.b[k].rx += r.0; p.t.b[k].ry += r.1 } } }
+    else if p.t.b[k].gi != NONE { // Lengths of the split inlines around it count already, not what depends on the room.
+        let g = p.t.b[k].gi
+        while g != NONE { let z = p.t.b[p.t.cutups[g].first].st
+            if p.x.st[z].pos == .Relative { let i = p.x.st[z].inset
+                let v = p.cb_size(k)
+                let l = if !i[3].is_auto() { i[3].at(v.0) - i[3].at(0.0) } else if !i[1].is_auto() { i[1].at(0.0) - i[1].at(v.0) } else { 0.0 }
+                p.t.b[k].rx += l
+                if v.1 >= 0.0 { p.t.b[k].ry += if !i[0].is_auto() { i[0].at(v.1) - i[0].at(0.0) } else if !i[2].is_auto() { i[2].at(0.0) - i[2].at(v.1) } else { 0.0 } } }
+            g = p.t.cutups[g].up } }
     if p.x.st[s].pos != .Relative { return }
     let (cw, ch) = p.cb_size(k)
     let q = p.up(k)
@@ -1964,7 +2058,7 @@ fn Page.cb_size(p: Page, k: u64) -> (f64, f64) {
     let q = p.up(k)
     if q == NONE { return (p.in_w(), p.vh) }
     let w = p.t.b[q].w - p.t.b[q].ew()
-    if p.t.b[q].cols.len() > 0 && !p.t.b[k].span && !(p.g[k].pos is .Absolute | .Fixed) { return (p.t.b[q].cols[0].w, p.t.b[q].cols[0].h) }
+    if p.t.b[q].cols.len() > 0 && !p.t.b[k].span && !(p.g[k].pos is .Absolute | .Fixed) { return (p.t.b[q].cols[0].w, if p.t.b[q].lines.len() > 0 { -1.0 } else { p.t.b[q].cols[0].h }) }
     let h = p.t.b[q].h - p.t.b[q].eh()
     let sh = p.x.st[p.t.b[q].st].h
     let a = p.t.b[q].anon
@@ -2015,8 +2109,8 @@ fn Page.cb_of(p: Page, k: u64) -> (u64, f64, f64, f64, f64) {
     while q != NONE {
         let s = p.t.b[q].st
         let inl = p.t.b[q].k == .Inline
-        let h = if inl { p.x.st[s].filter.len() > 0 } else { p.x.st[s].holds_fixed() }
-        if h || !fixed && p.x.st[s].pos != .Static && !p.t.b[q].anon {
+        let h = if inl { p.x.st[s].filter.len() > 0 || (p.x.st[s].will & 16) != 0 } else { p.x.st[s].holds_fixed() }
+        if h || !fixed && (p.x.st[s].pos != .Static || (p.x.st[s].will & 8) != 0) && !p.t.b[q].anon {
             if inl && p.t.b[q].gi != NONE { return p.cutup_rect(p.t.b[q].gi) }
             if inl { let r = p.inline_cb(q)
                 if r.4 { return (q, r.0, r.1, r.2, r.3) }
@@ -2043,7 +2137,7 @@ fn Page.cb_of(p: Page, k: u64) -> (u64, f64, f64, f64, f64) {
 fn Page.cutup_cb(p: Page, g0: u64, fixed: bool) -> (u64, f64, f64, f64, f64) {
     let g = g0
     while g != NONE { let s = p.t.b[p.t.cutups[g].first].st
-        if p.x.st[s].filter.len() > 0 || !fixed && p.x.st[s].pos != .Static { return p.cutup_rect(g) }
+        if p.x.st[s].filter.len() > 0 || (p.x.st[s].will & 16) != 0 || !fixed && (p.x.st[s].pos != .Static || (p.x.st[s].will & 8) != 0) { return p.cutup_rect(g) }
         g = p.t.cutups[g].up }
     (NONE, 0.0, 0.0, 0.0, 0.0) }
 /// From the start of its first piece to the end of the last one that holds something: the blocks between do not count.
@@ -2219,7 +2313,8 @@ fn overflow_fit(x: f64, w: f64, cw: f64, a: f64, b: f64) -> f64 { let lo = fmin(
 fn Page.sticky(mut p: Page, b: u64) {
     for i in 0..p.t.b[b].kids.len() { let k = p.t.b[b].kids[i]
         if p.t.b[k].k == .Text { continue }
-        if p.g[k].pos == .Sticky && p.t.b[k].k != .Inline { p.stick(k) }
+        if p.t.b[k].k == .Inline { if p.x.st[p.t.b[k].st].pos == .Sticky { p.stick(k) } }
+        else if p.g[k].pos == .Sticky { p.stick(k) }
         p.sticky(k) }
 }
 fn Page.stick(mut p: Page, k: u64) {
@@ -2242,6 +2337,16 @@ fn Page.stick(mut p: Page, k: u64) {
     let bw = p.t.b[k].w
     let bh = p.t.b[k].h
     if par == NONE { return }
+    let inl = p.t.b[k].k == .Inline
+    if inl { let e: (f64, f64, f64, f64) = EMPTY
+        for l in p.t.b[par].lines { for i in l.items { if i.k == 1 && i.b == k { join4(mut e, (i.x, i.y, i.x + i.w, i.y + i.h)) } } }
+        if e.0 > e.2 || p.wm(par) != 0 { return }
+        o = p.origin(par)
+        o = (o.0 + e.0, o.1 + e.1)
+        bw = e.2 - e.0
+        bh = e.3 - e.1 }
+    let row = par
+    while p.t.b[par].anon && p.up(par) != NONE { par = p.up(par) }
     let po = p.origin(par)
     let l0 = po.0 + p.t.b[par].bor[3] + p.t.b[par].pad[3]
     let t0 = po.1 + p.t.b[par].bor[0] + p.t.b[par].pad[0]
@@ -2261,9 +2366,25 @@ fn Page.stick(mut p: Page, k: u64) {
         if o.1 > e { dy = fmin(0.0, fmax(e - o.1, t0 + m[0] - o.1)) } }
     if !ins[0].is_auto() { let e = y + ins[0].at(h)
         if o.1 + dy < e { dy += fmax(0.0, fmin(e - o.1 - dy, t1 - m[2] - bh - o.1 - dy)) } }
+    if inl { if dx != 0.0 || dy != 0.0 { p.slide(row, k, dx, dy) }
+        return }
     p.t.b[k].rx += dx
     p.t.b[k].ry += dy
 }
+/// Moves the inline box `k`, on the lines of `b`, with all it holds.
+fn Page.slide(mut p: Page, b: u64, k: u64, dx: f64, dy: f64) {
+    for l in 0..p.t.b[b].lines.len() { for i in 0..p.t.b[b].lines[l].items.len() { let q = p.t.b[b].lines[l].items[i].b
+            if q == b || !p.under_box(q, k) { continue }
+            p.t.b[b].lines[l].items[i].x += dx
+            p.t.b[b].lines[l].items[i].y += dy
+            if p.t.b[b].lines[l].items[i].k == 2 { p.t.b[q].x += dx; p.t.b[q].y += dy } } }
+    p.slide_out(k, dx, dy) }
+/// What is in `k` but on no line: floats, and what is positioned from there.
+fn Page.slide_out(mut p: Page, k: u64, dx: f64, dy: f64) {
+    for i in 0..p.t.b[k].kids.len() { let q = p.t.b[k].kids[i]
+        if p.t.b[q].k == .Text { continue }
+        if p.t.b[q].k == .Inline { p.slide_out(q, dx, dy); continue }
+        if p.g[q].float != 0 || p.g[q].pos == .Absolute { p.t.b[q].rx += dx; p.t.b[q].ry += dy } } }
 
 /// Size of the page: the window, or more when content overflows.
 fn Page.extent(mut p: Page) {

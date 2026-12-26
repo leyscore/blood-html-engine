@@ -107,6 +107,8 @@ pub struct Bx {
     mmax: f64 = -1.0
     vm: u8 = 0
     svg: u64 = NONE
+    /// What a formula draws here by itself.
+    mink: Vec<MathInk> = []
     /// Scrollable overflow of the content (right and bottom edges, from the padding box).
     ovw: f64 = 0.0
     ovh: f64 = 0.0
@@ -262,7 +264,7 @@ fn Tree.counter_ops(mut t: Tree, d: Dom, x: Styler, s: Style, n: u64, depth: u64
     for c in s.creset { t.reset(c.0, c.1, n, depth) }
     if n != NONE && d.nodes[n].kind == .Element {
         let g = d.nodes[n].tag
-        if g is "ol" | "ul" | "menu" | "dir" { let own = false
+        if g is "ol" | "ul" | "menu" { let own = false
             for c in s.creset { if c.0 == "list-item" { own = true } }
             if !own {
                 let v: i64 = 0
@@ -279,14 +281,23 @@ fn Tree.counter_ops(mut t: Tree, d: Dom, x: Styler, s: Style, n: u64, depth: u64
         let by: i64 = 1
         if n != NONE && d.nodes[n].kind == .Element { let p = d.nodes[n].parent
             while p != NONE && d.nodes[p].kind == .Element && !(d.nodes[p].tag is "ol" | "ul" | "menu") && (x.of[p] == NONE || (x.st[x.of[p]].contain & 16) == 0) { p = d.nodes[p].parent }
-            if d.is_tag(p, "ol") && d.has_attr(p, "reversed") { by = -1 } }
+            if d.is_tag(p, "ol") && d.has_attr(p, "reversed") { by = -1 }
+            // Outside of any list, items of the same parent count together.
+            let up = d.nodes[n].parent
+            if (p == NONE || d.nodes[p].kind != .Element) && depth > 0 && up != NONE && d.nodes[up].kind == .Element { // What stands deeper is over.
+                let mine = NONE
+                for z in 0..t.counters.len() { if t.counters[z].name == "list-item" && t.counters[z].own == up { mine = z } }
+                if mine != NONE && mine >= t.cbase { while t.counters.len() > mine + 1 { let _ = t.counters.try_pop() } }
+                let i = t.find_counter("list-item")
+                if i == NONE || i < t.cbase || t.counters[i].own != up && (t.counters[i].own == NONE || x.of[t.counters[i].own] == NONE || !x.st[x.of[t.counters[i].own]].creset.any({ c => c.0 == "list-item" })) { t.reset("list-item", 0, up, depth - 1) } } }
         t.bump("list-item", by, n, depth)
         if d.is_tag(n, "li") && d.has_attr(n, "value") { if parse_num(trim_ws(d.attr_or(n, "value", ""))) is .Some(q) { t.set_counter("list-item", q.to_i64(), n, depth) } }
     }
     for c in s.cset { t.set_counter(c.0, c.1, n, depth) }
 }
 fn count_items(d: Dom, x: Styler, n: u64) -> i64 { let c: i64 = 0
-    for k in d.nodes[n].kids { if d.is_tag(k, "li") { c += 1 } else if d.nodes[k].kind == .Element && !(d.nodes[k].tag is "ol" | "ul") { if x.of[k] == NONE || (x.st[x.of[k]].contain & 16) == 0 { c += count_items(d, x, k) } } }
+    for k in d.nodes[n].kids { if x.of[k] != NONE && x.st[x.of[k]].disp == .None { continue }
+        if d.is_tag(k, "li") { c += 1 } else if d.nodes[k].kind == .Element && !(d.nodes[k].tag is "ol" | "ul" | "menu") { if x.of[k] == NONE || (x.st[x.of[k]].contain & 16) == 0 { c += count_items(d, x, k) } } }
     c }
 fn Tree.reset(mut t: Tree, name: str, v: i64, n: u64, depth: u64) {
     // A sibling's counter of the same name is replaced.
@@ -357,10 +368,13 @@ fn Tree.foreign(mut t: Tree, d: Dom, mut x: Styler, mut f: Fonts, n: u64, b: u64
 fn Tree.child(mut t: Tree, d: Dom, mut x: Styler, mut f: Fonts, k: u64, p: u64, si: u64, depth: u64) {
     if d.nodes[k].kind == .Text {
         if d.nodes[k].text.len() == 0 { return }
+        // Text counts in the letters, signs and words of a formula, nowhere else in it.
+        if (x.st[si].math || d.nodes[d.nodes[k].parent].ns == .Math && d.nodes[d.nodes[k].parent].tag == "mtd") && !is_math_token(d.nodes[d.nodes[k].parent].tag) { return }
         t.text_box(mut x, d.nodes[k].text, k, p, si)
         return
     }
     if d.nodes[k].kind != .Element { return }
+    if x.st[si].math && d.nodes[d.nodes[k].parent].tag == "mspace" { return }
     let s = x.of[k]
     if s == NONE { return }
     let disp = x.st[s].disp
@@ -403,6 +417,15 @@ fn Tree.child(mut t: Tree, d: Dom, mut x: Styler, mut f: Fonts, k: u64, p: u64, 
     }
     let b = t.add(Bx { k: if disp is .Inline | .Ruby | .RubyText { .Inline } else { .Block }, st: s, node: k }, p)
     t.of[k] = b
+    if d.nodes[k].ns == .Math && g == "mtd" {
+        t.b[b].cspan = umax(1, umin(span_attr(d, k, "columnspan", 1), 1000))
+        t.b[b].rspan = umin(span_attr(d, k, "rowspan", 1), 65534)
+        if disp == .Cell { // What a cell holds is a row of its own.
+            let a = anon(mut t, mut x, b, .Flex)
+            x.st[t.b[a].st].math = true
+            t.b[b].kids.push(a)
+            t.element_kids(d, mut x, mut f, k, a, depth + 1)
+            return } }
     if html && (g == "td" || g == "th") {
         t.b[b].cspan = umax(1, umin(span_attr(d, k, "colspan", 1), 1000))
         t.b[b].rspan = umin(span_attr(d, k, "rowspan", 1), 65534)
@@ -933,6 +956,7 @@ fn field(mut t: Tree, mut x: Styler, d: Dom, n: u64, p: u64, v: str) {
     let fs_ = Style { i: x.st[s].i.clone(), disp: .Block }
     fs_.ellipsis = x.st[s].ellipsis && !has_focus(d, n)
     fs_.ellipsis_str = x.st[s].ellipsis_str.clone()
+    if x.st[s].ub == 5 { fs_.ub = 5 }
     if !area { fs_.i.ws = 1; fs_.i.nowrap = true; fs_.ovx = .Clip; fs_.ovy = .Clip } else { fs_.minh = pct(0.0) }
     x.st.push(move fs_)
     q = x.st.len() - 1
@@ -1194,8 +1218,8 @@ fn flows_text(t: Tree, x: Styler, b: u64) -> bool { for k in t.b[b].kids { if t.
 fn empty_piece(t: Tree, x: Styler, b: u64) -> bool {
     if !t.b[b].cut_l && !t.b[b].cut_r { return false }
     let s = t.b[b].st
-    let n = !t.b[b].cut_l && !x.st[s].i.rtl || !t.b[b].cut_r && x.st[s].i.rtl
-    let e = !t.b[b].cut_r && !x.st[s].i.rtl || !t.b[b].cut_l && x.st[s].i.rtl
+    let n = x.st[s].bdeco_clone || !t.b[b].cut_l && !x.st[s].i.rtl || !t.b[b].cut_r && x.st[s].i.rtl
+    let e = x.st[s].bdeco_clone || !t.b[b].cut_r && !x.st[s].i.rtl || !t.b[b].cut_l && x.st[s].i.rtl
     if n && (x.st[s].bwidth(3) > 0.0 || !x.st[s].pad[3].is_zero() || !x.st[s].margin[3].is_zero()) { return false }
     if e && (x.st[s].bwidth(1) > 0.0 || !x.st[s].pad[1].is_zero() || !x.st[s].margin[1].is_zero()) { return false }
     for k in t.b[b].kids { if oof(t, x, k) || blank_text(t, x, k) { continue }

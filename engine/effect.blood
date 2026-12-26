@@ -53,6 +53,8 @@ fn Page.own4(p: Page, b: u64) -> [f64; 16] {
     if p.x.st[s].one_tf(0) is .Some(t) { m = m4_mul(m, tf_mat(t, w, h)) }
     if p.x.st[s].one_tf(1) is .Some(t) { m = m4_mul(m, tf_mat(t, w, h)) }
     if p.x.st[s].one_tf(2) is .Some(t) { m = m4_mul(m, tf_mat(t, w, h)) }
+    if p.x.st[s].trailed() { let r = p.trail_box(b, p.x.st[s].go[0].bx)
+        m = m4_mul(m, p.trail_tf(s, (ox, oy), (rx, ry, w, h), r.0, r.1, x, y, p.t.b[b].w, p.t.b[b].h)) }
     for t in p.x.st[s].tf { m = m4_mul(m, tf_mat(t, w, h)) }
     m = m4_mul(m, m4_move(-ox, -oy, -oz))
     let u = p.real_parent(b)
@@ -202,6 +204,8 @@ fn Page.ink_own(p: Page, b: u64, x: f64, y: f64) -> (f64, f64, f64, f64) {
     if inl { let q = p.inline_rect(b)
         if q.4 { r = (q.1 * 0.0 + q.0, q.1, q.0 + q.2, q.1 + q.3) } }
     let e: f64 = 1.0
+    if inl { let v = p.t.b[b].bor
+        e += fmax(fmax(v[0], v[1]), fmax(v[2], v[3])) }
     if p.x.st[s].out_s != .None { e = fmax(e, p.x.st[s].out_w + fmax(p.x.st[s].out_off, 0.0) + 1.0) }
     for v in p.x.st[s].shadow { if !v.inset { e = fmax(e, v.blur * 1.6 + fmax(v.spread, 0.0) + fmax(fabs(v.x), fabs(v.y)) + 1.0) } }
     if !(p.x.st[s].bimg is .None) { let cut = p.x.st[s].cut()
@@ -235,6 +239,9 @@ fn Page.ink_done(p: Page, b: u64, x: f64, y: f64, own: (f64, f64, f64, f64)) -> 
                 else { for v in p.x.st[st].shadow { g = fmax(g, v.blur * 1.6 + fabs(v.x) + fabs(v.y) + v.spread) }
                     for z in 0..4 { g = fmax(g, p.x.st[st].bwidth(z) + fmax(p.x.st[st].pad[z].at(w), 0.0) + 1.0) } }
                 join4(mut r, (q.0 - g, q.1 - g, q.0 + q.2 + g, q.1 + q.3 + g)) } } }
+    // What is in columns shows where these put it.
+    if p.t.b[b].mc.len() > 0 { let f = r
+        for q in p.t.b[b].mc { join4(mut r, (f.0 + q.dx, f.1 + q.dy, f.2 + q.dx, f.3 + q.dy)) } }
     let m = p.t.b[b].mark
     if m != NONE { join4(mut r, p.ink_at(m, x + p.t.b[m].x, y + p.t.b[m].y)) }
     if p.t.b[b].cb.len() > 0 { r = (r.0 - 20.0, r.1 - 20.0, r.2 + 20.0, r.3 + 20.0) }
@@ -251,7 +258,7 @@ fn Page.deco_reach(p: Page, b: u64) -> f64 { let r: f64 = 0.0
             let o = b
             while p.t.b[o].k is .Text | .Inline && p.t.b[o].parent != NONE { o = p.t.b[o].parent }
             f = fmax(f, p.x.st[p.t.b[o].st].i.fs)
-            r = fmax(r, f + (if p.x.st[s].deco_t.is_len() { fabs(p.x.st[s].deco_t.at(f)) * 3.0 } else { f * 0.4 }) + (if p.x.st[s].deco_o.is_len() { fabs(p.x.st[s].deco_o.at(f)) } else { 0.0 }))
+            r = fmax(r, f + (if p.x.st[s].deco_t.is_len() { fabs(p.x.st[s].deco_t.at(f)) * 3.0 } else { f * 0.4 }) + (if p.x.st[s].i.deco_o.is_len() { fabs(p.x.st[s].i.deco_o.at(f)) } else { 0.0 }))
             for z in 0..2 { let l = p.x.st[s].deco_i[z]
                 // A share of the whole run: every line of it counts.
                 if l.is_len() && l != px(0.0) {
@@ -262,7 +269,8 @@ fn Page.deco_reach(p: Page, b: u64) -> f64 { let r: f64 = 0.0
 fn Page.ink_kids(p: Page, b: u64, x: f64, y: f64, mut r: (f64, f64, f64, f64)) {
     if p.t.b[b].k == .Repl { return }
     for k in p.t.b[b].kids { if p.t.b[k].k == .Text || p.t.b[k].skip { continue }
-        if p.t.b[k].k == .Inline { p.ink_kids(k, x, y, mut r); continue }
+        if p.t.b[k].k == .Inline { if p.t.b[b].k == .Inline { join4(mut r, p.ink_own(k, x, y)) }
+            p.ink_kids(k, x, y, mut r); continue }
         let s = p.t.b[k].st
         if p.x.st[s].keep3d || p.x.st[p.t.b[b].st].keep3d || p.t.b[b].anon { if p.in_space(k) { continue }
             if p.deep(k) { join4(mut r, p.space_ink(k)); continue } }

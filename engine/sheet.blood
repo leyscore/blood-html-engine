@@ -3,6 +3,7 @@ namespace engine
 
 pub struct Decl { name: str, val: Vec<Tok>, imp: bool = false, var: bool = false }
 
+const NO_DECL: Decl = Decl { name: "", val: [] }
 pub struct Rule {
     sels: Vec<Complex>
     decls: Vec<Decl>
@@ -14,12 +15,25 @@ pub struct Rule {
     host: u64 = NONE
     /// Index in `Sheets.conts` of the innermost container query, or NONE.
     cont: u64 = NONE
+    /// Index in `Sheets.scopes` of the innermost `@scope`, or NONE.
+    scope: u64 = NONE
 }
+/// `@scope (start) to (end)`. Without a start the root is `at`, or the root of the document when that is NONE.
+pub struct ScopeRule { start: Vec<Complex>, plain: bool, at: u64, end: Vec<Complex>, parent: u64 }
 
 pub struct Layer { name: str, parent: u64, kids: Vec<u64> = [], rank: u64 = 0 }
 pub struct Cont { name: str, cond: Vec<Tok>, parent: u64 }
 pub struct Frame { at: f64, decls: Vec<Decl> }
-pub struct Keyframes { name: str, frames: Vec<Frame> }
+pub struct Keyframes {
+    name: str, frames: Vec<Frame>
+    /// Shadow host of the sheet it comes from, or NONE for the document.
+    host: u64 = NONE
+}
+/// The name of an animation: the string "none" is not the word. `.None` when it cannot be one.
+fn frames_name(t: Tok) -> Option<str> {
+    if t.k == .Str { return if t.s == "" { .None } else if t.s == "none" { .Some("\"none") } else { .Some(t.s.clone()) } }
+    if t.k != .Ident || is_wide(t) || (lower(t.s) is "default" | "revert-rule") { return .None }
+    .Some(t.s.clone()) }
 pub struct FaceRule { decls: Vec<Decl>, base: str }
 /// `@font-palette-values`, and one name of `@font-feature-values`.
 pub struct PalRule { name: str, decls: Vec<Decl> }
@@ -31,6 +45,9 @@ pub struct Sheets {
     rules: Vec<Rule> = []
     layers: Vec<Layer> = [Layer { name: "", parent: NONE }]
     conts: Vec<Cont> = []
+    scopes: Vec<ScopeRule> = []
+    /// The element that brings the sheet being read.
+    owner: u64 = NONE
     frames: Vec<Keyframes> = []
     faces: Vec<FaceRule> = []
     pals: Vec<PalRule> = []
@@ -52,11 +69,14 @@ pub struct Sheets {
     looked: Vec<str> = []
 }
 
+/// Styles that a declaration is tried on.
+struct Trial { on: Style = Style {}, parent: Style = Style {} }
 struct Ctx {
     origin: u8
     layer: u64
     host: u64
     cont: u64
+    scope: u64 = NONE
     parents: Option<Vec<Complex>>
 }
 
@@ -69,46 +89,47 @@ pub fn parse_sheet(mut s: Sheets, src: str, base: str, origin: u8, host: u64, la
         if j < t.len() && j < i + 5 { let q = lower(t[j].s)
             if !s.looked.contains(q) { s.looked.push(q) } } }
     s.base = base.clone()
-    parse_rules(mut s, t, Ctx { origin, layer, host, cont: NONE, parents: .None })
+    let trial = Trial {}
+    parse_rules(mut s, t, Ctx { origin, layer, host, cont: NONE, parents: .None }, mut trial)
 }
 
-fn sub_ctx(c: Ctx) -> Ctx { Ctx { origin: c.origin, layer: c.layer, host: c.host, cont: c.cont, parents: c.parents.clone() } }
+fn sub_ctx(c: Ctx) -> Ctx { Ctx { origin: c.origin, layer: c.layer, host: c.host, cont: c.cont, scope: c.scope, parents: c.parents.clone() } }
 
-fn parse_rules(mut s: Sheets, t: [Tok], cx: Ctx) {
+fn parse_rules(mut s: Sheets, t: [Tok], cx: Ctx, mut trial: Trial) {
     let i: u64 = 0
     let n = t.len()
     while i < n {
         if t[i].k is .Ws | .Semi && t[i].k == .Ws { i += 1; continue }
-        if t[i].k == .At { i = at_rule(mut s, t, i, cx); continue }
+        if t[i].k == .At { i = at_rule(mut s, t, i, cx, mut trial); continue }
         // Qualified rule: prelude up to a brace.
         let j = i
         while j < n && t[j].k != .LC { j = skip_block(t, j) }
         if j >= n { return }
         let e = skip_block(t, j)
         let stop = if t[e - 1].k == .RC && e > j + 1 { e - 1 } else { e }
-        style_rule(mut s, t[i..j], t[j + 1..stop], cx)
+        style_rule(mut s, t[i..j], t[j + 1..stop], cx, mut trial)
         i = e
     }
 }
 
-fn style_rule(mut s: Sheets, prelude: [Tok], body: [Tok], cx: Ctx) {
-    let sel = parse_selectors(prelude, cx.parents, false, false)
-    let list: Vec<Complex> = if sel is .Some(v) { v.clone() } else { return }
-    let inner = sub_ctx(cx)
-    inner.parents = .Some(list.clone())
-    parse_body(mut s, body, inner)
+fn style_rule(mut s: Sheets, prelude: [Tok], body: [Tok], cx: Ctx, mut trial: Trial) {
+    let scoped = cx.scope != NONE && cx.parents is .None
+    let sel = if scoped { parse_selectors(from_root(prelude, true), .None, false, false) } else { parse_selectors(prelude, cx.parents, false, false) }
+    if sel is .None { return }
+    let inner = Ctx { origin: cx.origin, layer: cx.layer, host: cx.host, cont: cx.cont, scope: cx.scope, parents: move sel }
+    parse_body(mut s, body, mut inner, mut trial)
 }
 
 /// Declarations and nested rules.
-fn parse_body(mut s: Sheets, t: [Tok], cx: Ctx) {
+fn parse_body(mut s: Sheets, t: [Tok], mut cx: Ctx, mut trial: Trial) {
     let decls: Vec<Decl> = []
     let i: u64 = 0
     let n = t.len()
     while i < n {
         if t[i].k is .Ws | .Semi { i += 1; continue }
         if t[i].k == .At {
-            flush(mut s, mut decls, cx)
-            i = at_rule(mut s, t, i, cx)
+            flush(mut s, mut decls, mut cx, false)
+            i = at_rule(mut s, t, i, cx, mut trial)
             continue
         }
         // A declaration ends at `;`; a nested rule has a brace first.
@@ -128,24 +149,26 @@ fn parse_body(mut s: Sheets, t: [Tok], cx: Ctx) {
         if brace {
             let e = skip_block(t, j)
             let stop = if t[e - 1].k == .RC && e > j + 1 { e - 1 } else { e }
-            flush(mut s, mut decls, cx)
-            style_rule(mut s, t[i..j], t[j + 1..stop], cx)
+            flush(mut s, mut decls, mut cx, false)
+            style_rule(mut s, t[i..j], t[j + 1..stop], cx, mut trial)
             i = e
             continue
         }
-        if parse_decl(t[i..umin(j, n)]) is .Some(d) { if valid_decl(d, s) { let e = d.clone()
-                fix_urls(mut e.val, s.base)
-                decls.push(move e) } }
+        let d = parse_decl(t[i..umin(j, n)]) ?? NO_DECL
+        if d.name != "" && valid_on(mut trial.on, trial.parent, d, s) { fix_urls(mut d.val, s.base)
+            decls.push(move d) }
         i = umin(j + 1, n)
     }
-    flush(mut s, mut decls, cx)
+    flush(mut s, mut decls, mut cx, true)
 }
 
-fn flush(mut s: Sheets, mut decls: Vec<Decl>, cx: Ctx) {
+/// `last`: nothing after this needs the selectors.
+fn flush(mut s: Sheets, mut decls: Vec<Decl>, mut cx: Ctx, last: bool) {
     if decls.len() == 0 { return }
     let d = std.mem.take(mut decls)
-    let sels: Vec<Complex> = if cx.parents is .Some(p) { p.clone() } else { return }
-    s.rules.push(Rule { sels: move sels, decls: move d, origin: cx.origin, layer: cx.layer, host: cx.host, cont: cx.cont })
+    let from: Option<Vec<Complex>> = if last { std.mem.replace(mut cx.parents, .None) } else { cx.parents.clone() }
+    let sels = from ?? [Complex { comps: [Compound { parts: [root_simple()] }] }]
+    s.rules.push(Rule { sels: move sels, decls: move d, origin: cx.origin, layer: cx.layer, host: cx.host, cont: cx.cont, scope: cx.scope })
 }
 
 pub fn parse_decl(t: [Tok]) -> Option<Decl> {
@@ -200,9 +223,9 @@ fn decl_list(t: [Tok], s: Sheets, check: bool) -> Vec<Decl> {
         if t[i].k is .Ws | .Semi { i += 1; continue }
         let j = i
         while j < t.len() && t[j].k != .Semi { j = skip_block(t, j) }
-        if parse_decl(t[i..umin(j, t.len())]) is .Some(d) { if !check || valid_on(mut dummy, parent, d, s) { let e = d.clone()
-                fix_urls(mut e.val, s.base)
-                out.push(move e) } }
+        let d = parse_decl(t[i..umin(j, t.len())]) ?? NO_DECL
+        if d.name != "" && (!check || valid_on(mut dummy, parent, d, s)) { fix_urls(mut d.val, s.base)
+            out.push(move d) }
         i = j + 1
     }
     out
@@ -241,7 +264,7 @@ fn valid_on(mut dummy: Style, parent: Style, d: Decl, s: Sheets) -> bool {
 pub fn is_wide(t: Tok) -> bool { let n = t.s.len()
     t.k == .Ident && n > 4 && n < 13 && (lower(t.s) is "inherit" | "initial" | "unset" | "revert" | "revert-layer") }
 
-fn at_rule(mut s: Sheets, t: [Tok], at: u64, cx: Ctx) -> u64 {
+fn at_rule(mut s: Sheets, t: [Tok], at: u64, cx: Ctx, mut trial: Trial) -> u64 {
     let name = t[at].s.clone()
     let n = t.len()
     let j = at + 1
@@ -261,12 +284,12 @@ fn at_rule(mut s: Sheets, t: [Tok], at: u64, cx: Ctx) -> u64 {
     let stop = if t[e - 1].k == .RC && e > j + 1 { e - 1 } else { e }
     let body = t[j + 1..stop]
     match name {
-        "media" => { if media_matches(pre, s) { group(mut s, body, cx) } }
-        "supports" => { if supports(pre, s) { group(mut s, body, cx) } }
+        "media" => { if media_matches(pre, s) { group(mut s, body, cx, mut trial) } }
+        "supports" => { if supports(pre, s) { group(mut s, body, cx, mut trial) } }
         "layer" => {
             let c = sub_ctx(cx)
             c.layer = layer_of(mut s, cx.layer, pre)
-            group(mut s, body, c)
+            group(mut s, body, c, mut trial)
         }
         "container" => {
             let c = sub_ctx(cx)
@@ -275,9 +298,14 @@ fn at_rule(mut s: Sheets, t: [Tok], at: u64, cx: Ctx) -> u64 {
             if pre.len() > 0 && pre[0].k == .Ident && !pre[0].is_ident("not") { nm = pre[0].s.clone(); from = 1 }
             s.conts.push(Cont { name: nm, cond: clone_toks(pre[from..]), parent: cx.cont })
             c.cont = s.conts.len() - 1
-            group(mut s, body, c)
+            group(mut s, body, c, mut trial)
         }
-        "scope" | "starting-style" | "document" => { if name == "scope" { group(mut s, body, cx) } }
+        "scope" => { if read_scope(s, pre, cx) is .Some(q) { let c = sub_ctx(cx)
+                s.scopes.push(q.clone())
+                c.scope = s.scopes.len() - 1
+                c.parents = .None
+                group(mut s, body, c, mut trial) } }
+        "starting-style" | "document" => {}
         "font-face" => { let base = s.base.clone()
             let d = decl_list(body, s, false)
             s.faces.push(FaceRule { decls: move d, base }) }
@@ -298,8 +326,9 @@ fn at_rule(mut s: Sheets, t: [Tok], at: u64, cx: Ctx) -> u64 {
             }
         }
         "keyframes" | "-webkit-keyframes" => {
-            if pre.len() >= 1 { let k = keyframes(pre[0].s, body, s)
-                s.frames.push(move k) }
+            if pre.len() >= 1 { if frames_name(pre[0]) is .Some(w) { if lower(w) != "none" { let k = keyframes(w, body, s)
+                        k.host = cx.host
+                        s.frames.push(move k) } } }
         }
         _ => {}
     }
@@ -335,7 +364,37 @@ fn feature_values(mut s: Sheets, pre: [Tok], t: [Tok]) {
                 for f in fams { s.fvals.push(FeatVal { fam: f.clone(), kind: kind.clone(), name: name.clone(), v: v.clone() }) } } }
         i = e }
 }
-fn group(mut s: Sheets, body: [Tok], cx: Ctx) { if cx.parents is .Some(_) { parse_body(mut s, body, cx) } else { parse_rules(mut s, body, cx) } }
+/// What stands before the body of `@scope`; `.None` when it is not valid.
+fn read_scope(s: Sheets, pre: [Tok], cx: Ctx) -> Option<ScopeRule> {
+    let q = ScopeRule { start: [], plain: true, at: s.owner, end: [], parent: cx.scope }
+    let i: u64 = 0
+    if i < pre.len() && pre[i].k == .LP {
+        let e = skip_block(pre, i)
+        if !pre[e - 1].closes() { return .None }
+        let t = trim_toks(clone_toks(pre[i + 1..e - 1]))
+        if cx.parents is .Some(_) { t = from_root(t, false) } else if cx.scope != NONE { t = from_root(t, true) }
+        let .Some(v) = parse_list(t, cx.parents, false, false, true) else { return .None }
+        if v.any({ c => c.pe.len() > 0 }) { return .None }
+        q.start = v.clone()
+        q.plain = false
+        i = e
+        skip_ws(pre, mut i) }
+    if i < pre.len() {
+        if !pre[i].is_ident("to") { return .None }
+        i += 1
+        skip_ws(pre, mut i)
+        if i >= pre.len() || pre[i].k != .LP { return .None }
+        let e = skip_block(pre, i)
+        if e != pre.len() || !pre[e - 1].closes() { return .None }
+        let .Some(v) = parse_selectors(from_root(trim_toks(clone_toks(pre[i + 1..e - 1])), true), .None, false, false) else { return .None }
+        if v.any({ c => c.pe.len() > 0 }) { return .None }
+        q.end = v.clone() }
+    .Some(q) }
+
+fn group(mut s: Sheets, body: [Tok], cx: Ctx, mut trial: Trial) {
+    if cx.parents is .Some(_) || cx.scope != NONE { let c = sub_ctx(cx)
+        parse_body(mut s, body, mut c, mut trial) }
+    else { parse_rules(mut s, body, cx, mut trial) } }
 
 fn keyframes(name: str, t: [Tok], s: Sheets) -> Keyframes {
     let k = Keyframes { name: name.clone(), frames: [] }

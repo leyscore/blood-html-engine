@@ -274,8 +274,12 @@ pub fn copy_prop(mut d: Style, s: Style, name: str) -> bool {
         "border-top-right-radius" => { d.rad[2] = s.rad[2]; d.rad[3] = s.rad[3] }
         "border-bottom-right-radius" => { d.rad[4] = s.rad[4]; d.rad[5] = s.rad[5] }
         "border-bottom-left-radius" => { d.rad[6] = s.rad[6]; d.rad[7] = s.rad[7] }
-        "border-image" | "border-image-source" | "border-image-slice" | "border-image-width" | "border-image-outset" | "border-image-repeat" => {
-            d.bimg = s.bimg.clone(); d.bcut = s.bcut.clone() }
+        "border-image" => { d.bimg = s.bimg.clone(); d.bcut = s.bcut.clone() }
+        "border-image-source" => d.bimg = s.bimg.clone()
+        "border-image-slice" | "border-image-width" | "border-image-outset" | "border-image-repeat" => { let a = d.cut()
+            let b = s.cut()
+            match n { "border-image-slice" => { a.slice = b.slice; a.fill = b.fill }, "border-image-width" => a.w = b.w, "border-image-outset" => a.out = b.out, _ => { a.rx = b.rx; a.ry = b.ry } }
+            d.bcut = [a] }
         "color" => d.i.color = s.i.color,
         "font-family" => { d.i.family = s.i.family.clone(); d.i.mono = s.i.mono }
         "font-size" => { d.i.fs = s.i.fs; d.i.fs_kw = s.i.fs_kw }
@@ -298,6 +302,7 @@ pub fn copy_prop(mut d: Style, s: Style, name: str) -> bool {
         "text-indent" => { d.i.indent = s.i.indent; d.i.indent_hang = s.i.indent_hang; d.i.indent_each = s.i.indent_each }
         "text-transform" => d.i.tt = s.i.tt, "white-space-collapse" => d.i.ws = s.i.ws, "text-wrap-mode" => d.i.nowrap = s.i.nowrap, "text-wrap-style" => d.i.wrap_style = s.i.wrap_style,
         "word-break" => d.i.wb = s.i.wb, "overflow-wrap" => d.i.ow = s.i.ow, "line-break" => d.i.lb = s.i.lb, "hyphens" => d.i.hyphens = s.i.hyphens, "hyphenate-character" => d.i.hyphen_char = s.i.hyphen_char.clone(),
+        "math-style" => d.i.mbig = s.i.mbig, "math-depth" => d.i.mdepth = s.i.mdepth, "-kalka-math" => d.mlen = s.mlen.clone(),
         "orphans" => d.i.orphans = s.i.orphans, "widows" => d.i.widows = s.i.widows,
         "ruby-align" => d.i.ra = s.i.ra, "ruby-position" => d.i.rp = s.i.rp, "ruby-overhang" => d.i.ro = s.i.ro,
         "tab-size" => { d.i.tab = s.i.tab; d.i.tab_len = s.i.tab_len }
@@ -315,7 +320,7 @@ pub fn copy_prop(mut d: Style, s: Style, name: str) -> bool {
         "accent-color" => { d.i.accent = s.i.accent; d.i.accent_auto = s.i.accent_auto }
         "color-scheme" => d.i.dark = s.i.dark, "text-underline-position" => d.i.under = s.i.under, "text-decoration-skip-ink" => d.i.skip_ink = s.i.skip_ink,
         "text-emphasis-style" => d.i.emph = s.i.emph.clone(), "text-emphasis-color" => d.i.emph_c = s.i.emph_c, "text-emphasis-position" => d.i.emph_under = s.i.emph_under,
-        "display" => { d.disp = s.disp; d.list_item = s.list_item; d.old_box = s.old_box }
+        "display" => { d.disp = s.disp; d.list_item = s.list_item; d.old_box = s.old_box; d.math = s.math }
         "position" => d.pos = s.pos, "float" => d.float = s.float, "clear" => d.clear = s.clear, "box-sizing" => d.border_box = s.border_box,
         "width" => d.w = s.w, "height" => d.h = s.h, "min-width" => d.minw = s.minw, "min-height" => d.minh = s.minh, "max-width" => d.maxw = s.maxw, "max-height" => d.maxh = s.maxh,
         "overflow-x" => d.ovx = s.ovx, "overflow-y" => d.ovy = s.ovy, "scroll-marker-group" => d.smg = s.smg, "overflow-clip-margin" => { d.clip_margin = s.clip_margin; d.margin_box = s.margin_box }
@@ -329,7 +334,7 @@ pub fn copy_prop(mut d: Style, s: Style, name: str) -> bool {
         "grid-auto-columns" => d.acols = s.acols.clone(), "grid-auto-rows" => d.arows = s.arows.clone(), "grid-auto-flow" => d.aflow = s.aflow,
         "grid-row-start" => d.r0 = s.r0.clone(), "grid-row-end" => d.r1 = s.r1.clone(), "grid-column-start" => d.c0 = s.c0.clone(), "grid-column-end" => d.c1 = s.c1.clone(),
         "vertical-align" => { d.va = s.va; d.va_len = s.va_len }
-        "text-decoration-line" => d.deco = s.deco, "text-decoration-style" => d.deco_s = s.deco_s, "text-decoration-color" => d.deco_c = s.deco_c, "text-decoration-thickness" => d.deco_t = s.deco_t, "text-underline-offset" => d.deco_o = s.deco_o,
+        "text-decoration-line" => d.deco = s.deco, "text-decoration-style" => d.deco_s = s.deco_s, "text-decoration-color" => d.deco_c = s.deco_c, "text-decoration-thickness" => d.deco_t = s.deco_t, "text-underline-offset" => d.i.deco_o = s.i.deco_o,
         "text-decoration-inset" => d.deco_i = s.deco_i,
         "text-overflow" => { d.ellipsis = s.ellipsis; d.ellipsis_str = s.ellipsis_str.clone() }
         "background-color" => d.bg = s.bg,
@@ -342,6 +347,23 @@ pub fn copy_prop(mut d: Style, s: Style, name: str) -> bool {
         "transform" => d.tf = s.tf.clone(), "translate" => d.set_tf(0, s.one_tf(0)), "rotate" => d.set_tf(1, s.one_tf(1)), "scale" => d.set_tf(2, s.one_tf(2)), "transform-origin" => { d.ox = s.ox; d.oy = s.oy; d.oz = s.oz }
         "perspective" => d.persp = s.persp, "perspective-origin" => { d.pox = s.pox; d.poy = s.poy }
         "transform-style" => d.keep3d = s.keep3d, "backface-visibility" => d.back_hidden = s.back_hidden, "transform-box" => d.tbox = s.tbox,
+        "offset" => d.go = s.go.clone()
+        "view-transition-name" => d.vt = s.vt,
+        "scroll-snap-type" | "scroll-snap-align" | "scroll-margin" | "scroll-padding" => { let o = d.snap()
+            let q = s.snap()
+            match n { "scroll-snap-type" => { o.ty = q.ty }
+                "scroll-snap-align" => { o.ab = q.ab; o.ai = q.ai }
+                "scroll-margin" => { o.margin = q.margin }
+                _ => { o.pad = q.pad } }
+            let none = SnapAsk {}
+            d.snaps = if o == none { [] } else { [move o] } }
+        "offset-path" | "offset-distance" | "offset-rotate" | "offset-anchor" | "offset-position" => { let o = d.trail()
+            let q = s.trail()
+            match n { "offset-path" => { o.path = q.path.clone(); o.ray = q.ray; o.turn = q.turn; o.size = q.size; o.inside = q.inside; o.own_at = q.own_at; o.ax = q.ax; o.ay = q.ay; o.bx = q.bx }
+                "offset-distance" => o.dist = q.dist, "offset-rotate" => { o.follow = q.follow; o.rot = q.rot }
+                "offset-anchor" => { o.held = q.held; o.hx = q.hx; o.hy = q.hy }
+                _ => { o.from = q.from; o.fx = q.fx; o.fy = q.fy } }
+            d.go = [move o] }
         "border-shape" => d.bshape = s.bshape.clone(),
         "filter" => d.filter = s.filter.clone(), "backdrop-filter" => d.backdrop = s.backdrop.clone(), "clip-path" => { d.clip = s.clip.clone(); d.clip_box = s.clip_box }
         "clip" => d.clip_rect = s.clip_rect.clone(),
@@ -381,7 +403,7 @@ fn geo_ix(n: str) -> u64 { match n { "x" => 0, "y" => 1, "cx" => 2, "cy" => 3, "
 
 /// Known names that change nothing in a still picture.
 fn in_ignored(s: str) -> bool {
-    s is "cursor" | "pointer-events" | "user-select" | "transition" | "transition-property" | "transition-duration" | "transition-delay" | "transition-timing-function" | "transition-behavior" | "scroll-behavior" | "scroll-snap-type" | "scroll-snap-align" | "scroll-snap-stop" | "scroll-margin" | "scroll-margin-top" | "scroll-margin-bottom" | "scroll-margin-left" | "scroll-margin-right" | "scroll-padding" | "scroll-padding-top" | "scroll-padding-bottom" | "scroll-padding-left" | "scroll-padding-right" | "overscroll-behavior" | "overscroll-behavior-x" | "overscroll-behavior-y" | "touch-action" | "resize" | "caret-color" | "print-color-adjust" | "forced-color-adjust" | "-webkit-font-smoothing" | "-webkit-tap-highlight-color" | "-webkit-overflow-scrolling" | "-webkit-touch-callout" | "-webkit-text-size-adjust" | "text-size-adjust" | "orphans" | "widows" | "font-display" | "text-rendering" | "scrollbar-color" | "animation-duration" | "animation-delay" | "animation-fill-mode" | "animation-iteration-count" | "animation-direction" | "animation-timing-function" | "animation-play-state" | "animation-composition" | "animation-timeline" | "view-transition-name" | "color-interpolation" | "shape-rendering" | "color-rendering" | "offset" | "offset-path" | "offset-distance" | "offset-rotate" | "offset-anchor" | "offset-position" | "text-combine-upright" | "math-depth" | "math-style" | "overflow-anchor" | "src" | "unicode-range" | "speak" | "page" | "size" | "field-sizing" | "interpolate-size" | "interactivity" | "user-drag" | "app-region" | "box-align" | "box-pack" | "box-direction" | "box-ordinal-group" | "rtl-ordering" | "highlight" | "line-break" | "-webkit-line-break" | "-webkit-locale" }
+    s is "cursor" | "pointer-events" | "user-select" | "transition" | "transition-property" | "transition-duration" | "transition-delay" | "transition-timing-function" | "transition-behavior" | "scroll-behavior" | "scroll-snap-stop" | "overscroll-behavior" | "overscroll-behavior-x" | "overscroll-behavior-y" | "touch-action" | "resize" | "caret-color" | "print-color-adjust" | "forced-color-adjust" | "-webkit-font-smoothing" | "-webkit-tap-highlight-color" | "-webkit-overflow-scrolling" | "-webkit-touch-callout" | "-webkit-text-size-adjust" | "text-size-adjust" | "orphans" | "widows" | "font-display" | "text-rendering" | "scrollbar-color" | "animation-duration" | "animation-delay" | "animation-fill-mode" | "animation-iteration-count" | "animation-direction" | "animation-timing-function" | "animation-play-state" | "animation-composition" | "animation-timeline" | "color-interpolation" | "shape-rendering" | "color-rendering" | "text-combine-upright" | "math-depth" | "math-style" | "overflow-anchor" | "src" | "unicode-range" | "speak" | "page" | "size" | "field-sizing" | "interpolate-size" | "interactivity" | "user-drag" | "app-region" | "box-align" | "box-pack" | "box-direction" | "box-ordinal-group" | "rtl-ordering" | "highlight" | "line-break" | "-webkit-line-break" | "-webkit-locale" }
 
 // Value readers ---------------------------------------------------------------
 
@@ -528,6 +550,7 @@ pub fn read_image(t: [Tok], mut i: u64, e: Env) -> Option<Image> {
                 x = d
             }
             if !ok || x <= 0.0 { continue }
+            if x != 1.0 && got is .Some(m) { if m is .Url(u) { got = .Some(.Url("\u{4}$x\u{4}$u")) } }
             if best is .None || (if den >= 1.0 { x >= 1.0 && x < den } else { x > den }) { best = got.clone(); den = x }
         }
         i = en
@@ -586,10 +609,10 @@ fn old_color(t: [Tok], i: u64) -> bool {
     let f = lower(t[i].s)
     if f == "light-dark" { return false == t[i..skip_block(t, i)].any({ x => x.k == .Func && (x.s is "lab" | "lch" | "oklab" | "oklch" | "color" | "color-mix") }) }
     if !(f is "rgb" | "rgba" | "hsl" | "hsla" | "hwb") { return false }
-    let (a, _) = args_of(t, i)
+    let (a, b) = args_of(t, i)
     let k = a
     skip_ws(t, mut k)
-    !t[k].is_ident("from")
+    !t[k].is_ident("from") && !t[a..b].any({ x => x.is_ident("none") })
 }
 
 fn read_gradient(f: str, t: [Tok], e: Env) -> Option<Gradient> {
@@ -1024,7 +1047,8 @@ pub fn read_transform(t: [Tok], e: Env) -> Option<Vec<Tf>> {
                 out.push(.Matrix(m)) }
             "matrix3d" => { if n != 16 { return .None }
                 let m = IDENT4
-                for k in 0..16 { m[k] = if k is 12 | 13 | 14 { v[k] * e.z } else { v[k] } }
+                for k in 0..16 { m[k] = v[k] }
+                m = zoomed4(m, e.z)
                 out.push(.Matrix(m)) }
             _ => return .None
         }
@@ -1378,20 +1402,21 @@ fn read_display(mut s: Style, t: [Tok]) -> bool {
         if x.k == .Ws { continue }
         if x.k != .Ident { return false }
         let w = lower(x.s)
-        if w == "list-item" { li = true } else if (w is "block" | "inline" | "run-in") { outer = w } else if (w is "flow" | "flow-root" | "table" | "flex" | "grid" | "ruby" | "-webkit-flex") { inner = w } else { single = w }
+        if w == "list-item" { li = true } else if (w is "block" | "inline" | "run-in") { outer = w } else if (w is "flow" | "flow-root" | "table" | "flex" | "grid" | "ruby" | "math" | "-webkit-flex") { inner = w } else { single = w }
     }
     if single != "" && (li || outer != "" || inner != "") { return false }
     s.old_box = false
+    s.math = false
     let d: Disp = match single {
         "none" => .None, "contents" => .Contents, "inline-block" => .InlineBlock, "inline-flex" | "-webkit-inline-flex" => .InlineFlex, "inline-grid" => .InlineGrid, "inline-table" => .InlineTable,
         "-webkit-box" => { s.old_box = true; .Flex }
         "-webkit-inline-box" => { s.old_box = true; .InlineFlex }
         "table-row-group" => .RowGroup, "table-header-group" => .HeadGroup, "table-footer-group" => .FootGroup, "table-row" => .Row, "table-cell" => .Cell, "table-caption" => .Caption,
-        "table-column" => .Col, "table-column-group" => .ColGroup, "ruby-text" => .RubyText, "math" => .Inline, "inline-math" => .Inline,
+        "table-column" => .Col, "table-column-group" => .ColGroup, "ruby-text" => .RubyText,
         "" => {
             let inl = outer == "inline"
             match inner {
-                "flex" | "-webkit-flex" => if inl { .InlineFlex } else { .Flex }, "grid" => if inl { .InlineGrid } else { .Grid }, "table" => if inl { .InlineTable } else { .Table },
+                "flex" | "-webkit-flex" => if inl { .InlineFlex } else { .Flex }, "math" => { s.math = true; if outer == "block" { .Flex } else { .InlineFlex } }, "grid" => if inl { .InlineGrid } else { .Grid }, "table" => if inl { .InlineTable } else { .Table },
                 "flow-root" => if inl { .InlineBlock } else { .FlowRoot }, "ruby" => .Ruby, _ => if inl { .Inline } else { .Block }
             }
         }
@@ -1428,6 +1453,9 @@ fn fs_px(k: f64, mono: bool) -> f64 {
 
 fn read_font_size(mut s: Style, p: Style, t: [Tok], e: Env) -> bool {
     let w = one(t)
+    if w == "math" { s.i.fs = e.fs * math_scale(p.i.mdepth, s.i.mdepth, e.scr)
+        s.i.fs_kw = 0.0
+        return true }
     let k = fs_keyword(w)
     if k > 0.0 { s.i.fs = fs_px(k, s.i.mono) * e.z; s.i.fs_kw = k; return true }
     if w == "smaller" { s.i.fs = e.fs / 1.2; rel_size(mut s, p); return true }
@@ -1566,7 +1594,8 @@ fn read_anims(t: [Tok], e: Env) -> Option<Vec<Anim>> {
                 if q[i - 1].k == .Ident && anim_word(mut a, w) { continue }
                 if named { return .None }
                 named = true
-                a.name = q[i - 1].s.clone()
+                let .Some(z) = frames_name(q[i - 1]) else { return .None }
+                a.name = z.clone()
                 continue
             }
             return .None

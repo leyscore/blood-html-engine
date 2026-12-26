@@ -71,7 +71,7 @@ fn Doc.key_of(o: Doc, n: u64, mut h: Sum, mut sized: bool) -> bool {
             continue }
         if g == "link" && o.p.d.nodes[k].ns != .Svg {
             let r = lower(o.p.d.attr_or(k, "rel", ""))
-            if any_word(r, "stylesheet") && !any_word(r, "alternate") && !o.p.d.has_attr(k, "disabled") {
+            if any_word(r, "stylesheet") && !any_word(r, "alternate") && !o.p.d.has_attr(k, "disabled") && css_type(o.p.d.attr_or(k, "type", "")) {
                 let u = resolve_url(o.p.base, trim_ws(o.p.d.attr_or(k, "href", "")))
                 let m = o.p.d.attr_or(k, "media", "")
                 let .Some(v) = o.got.get_view_str(u) else { return false }
@@ -97,7 +97,9 @@ fn Doc.take_filed(mut o: Doc, key: str) -> bool {
     let last = o.p.f.shelf.len() - 1
     if at != last { o.p.f.shelf.swap(at, last) }
     let .Some(f) = o.p.f.shelf.try_pop() else { return false }
+    let dead = std.mem.take(mut o.p.x.sheets.dead)
     o.p.x.sheets = move f.sheets
+    o.p.x.sheets.dead = move dead
     o.p.x.sheets.vw = o.p.vw
     o.p.x.sheets.vh = o.p.vh
     o.p.x.ids = move f.ids

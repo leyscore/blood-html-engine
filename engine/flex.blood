@@ -2,7 +2,7 @@
 namespace engine
 
 struct Fi { k: u64, m: [f64; 4], base: f64 = 0.0, hyp: f64 = 0.0, mn: f64 = 0.0, mx: f64 = 1.0e9, edge: f64 = 0.0, main: f64 = 0.0, cross: f64 = 0.0, pos: f64 = 0.0, off: f64 = 0.0
-    grow: f64 = 0.0, shrink: f64 = 1.0, frozen: bool = false, viol: f64 = 0.0, al: Al = .Stretch, asc: f64 = 0.0, a0: bool = false, a1: bool = false, nat: f64 = -1.0, c0: bool = false, c1: bool = false, stretch: bool = false }
+    grow: f64 = 0.0, shrink: f64 = 1.0, frozen: bool = false, viol: f64 = 0.0, al: Al = .Stretch, asc: f64 = 0.0, a0: bool = false, a1: bool = false, nat: f64 = -1.0, c0: bool = false, c1: bool = false, stretch: bool = false, far: bool = false }
 struct Fln { more: f64 = 0.0, a: u64, e: u64, cross: f64 = 0.0, pos: f64 = 0.0, asc: f64 = -1.0e9, desc: f64 = -1.0e9, last: f64 = 0.0, lasc: f64 = -1.0e9, py: f64 = 0.0, ph: f64 = 0.0 }
 
 fn gap_of(l: Len, base: f64) -> f64 { if l.k != .Px { 0.0 } else { fmax(lu(l.at(fmax(base, 0.0))), 0.0) } }
@@ -103,11 +103,16 @@ fn Page.flex(mut p: Page, b: u64, cw: f64, ch: f64, cs: Cs) -> f64 {
                     ln[li].desc = fmax(ln[li].desc, v[i].cross - v[i].asc + v[i].m[2]) }
                 else { ln[li].last = fmax(ln[li].last, v[i].cross - v[i].asc + v[i].m[2])
                     ln[li].lasc = fmax(ln[li].lasc, v[i].asc + v[i].m[0]) } }
-            else if col && !wrev && v[i].al == .Baseline && !v[i].c0 && !v[i].c1 { // Their start edges line up.
-                let m0 = v[i].m[if rtl { 1u64 } else { 3 }]
-                ln[li].asc = fmax(ln[li].asc, m0)
-                ln[li].desc = fmax(ln[li].desc, q - m0) }
-            else if col && wrev && v[i].al == .Baseline { ln[li].desc = fmax(ln[li].desc, q); ln[li].cross = fmax(ln[li].cross, q) }
+            else if col && v[i].al is .Baseline | .LastBaseline && !v[i].c0 && !v[i].c1 {
+                let (at, far) = p.side_base(b, k)
+                let lo = v[i].m[3] + at
+                v[i].asc = if rtl != wrev { q - lo } else { lo }
+                // Those that run the other way line up from the other end.
+                v[i].far = far != (v[i].al == .LastBaseline)
+                if v[i].far { ln[li].last = fmax(ln[li].last, q - v[i].asc)
+                    ln[li].lasc = fmax(ln[li].lasc, v[i].asc) }
+                else { ln[li].asc = fmax(ln[li].asc, v[i].asc)
+                    ln[li].desc = fmax(ln[li].desc, q - v[i].asc) } }
             else { ln[li].cross = fmax(ln[li].cross, q) }
         }
         if ln[li].asc > -1.0e8 { ln[li].cross = fmax(ln[li].cross, ln[li].asc + ln[li].desc) }
@@ -206,8 +211,9 @@ fn Page.flex(mut p: Page, b: u64, cw: f64, ch: f64, cs: Cs) -> f64 {
                 if isafe && fc < 0.0 { al = if wrev { .FlexEnd } else { .FlexStart } }
                 match al {
                     .Center => q += lu(fc / 2.0), .FlexEnd => q += fc
-                    .Baseline => if !col { q = if cross_flip { ln[li].desc - (v[i].cross - v[i].asc) } else { ln[li].asc - v[i].asc } } else if wrev { q += ln[li].desc - v[i].cross - cs0 - cs1 } else { q = ln[li].asc }
-                    .LastBaseline => if !col { q = if cross_flip { l - ln[li].lasc + v[i].asc - v[i].cross } else { l - ln[li].last - v[i].asc } } else { q += fc }
+                    .Baseline | .LastBaseline if col => q += if v[i].far { l - ln[li].last - v[i].asc } else { ln[li].asc - v[i].asc }
+                    .Baseline => q = if cross_flip { ln[li].desc - (v[i].cross - v[i].asc) } else { ln[li].asc - v[i].asc }
+                    .LastBaseline => q = if cross_flip { l - ln[li].lasc + v[i].asc - v[i].cross } else { l - ln[li].last - v[i].asc }
                     _ => {}
                 } }
             v[i].off = ln[li].pos + q
@@ -394,6 +400,14 @@ fn crossm(i: Fi, col: bool) -> f64 { if col { i.m[1] + i.m[3] } else { i.m[0] + 
 fn mstart(i: Fi, col: bool, flip: bool) -> f64 { if col { if flip { i.m[2] } else { i.m[0] } } else if flip { i.m[1] } else { i.m[3] } }
 fn mend(i: Fi, col: bool, flip: bool) -> f64 { mainm(i, col) - mstart(i, col, flip) }
 
+/// Where an item of a column has its baseline, across from the left of its border box, and whether it belongs with those at the other end.
+fn Page.side_base(p: Page, b: u64, k: u64) -> (f64, bool) {
+    let w = p.t.b[k].w
+    let rtl = p.g[b].rtl
+    if p.wm(b) != 0 { return (if p.wm(b) is 1 | 2 && p.x.st[p.t.b[b].st].i.orient != 2 { w / 2.0 } else { 0.0 }, rtl) }
+    let i = p.x.st[p.t.b[k].st].i.wm
+    (if i == 4 { w } else { 0.0 }, if rtl { i is 2 | 4 } else { i is 1 | 3 }) }
+
 /// Static positions of absolutely positioned children: as if each were alone.
 fn Page.flex_static(mut p: Page, b: u64, col: bool, rev: bool, wrev: bool, ox: f64, oy: f64, w: f64, h: f64) {
     let s = p.t.b[b].st
@@ -453,7 +467,7 @@ fn Page.flex_base(mut p: Page, b: u64, k: u64, col: bool, cw: f64, ch: f64, ai: 
     let ratio = p.g[k].ratio
     let repl = p.t.b[k].k == .Repl
     if repl { let q = p.natural(k)
-        if ratio <= 0.0 || p.g[k].rauto && q.2 > 0.0 { ratio = q.2 } }
+        if ratio <= 0.0 || p.g[k].rauto && q.2 > 0.0 { ratio = if p.g[k].turned && q.2 > 0.0 { 1.0 / q.2 } else { q.2 } } }
     let bs = p.x.st[ks].basis
     // Known cross size: explicit, or stretched in a single line.
     let cross: f64 = -1.0
@@ -488,6 +502,15 @@ fn Page.flex_base(mut p: Page, b: u64, k: u64, col: bool, cw: f64, ch: f64, ai: 
         if base < 0.0 || auto_min { let c = Cs { aw: cw, pw: cw, ph: ch, shrink: true, fw: cross, ah: hh }
             cont = if repl { // Natural height at that width.
                 p.repl_main(k, col, Cs { aw: cw, pw: cw, ph: ch, fw: cross }) } else { p.auto_height(k, c) }
+            // Across the writing mode of the container, the content asks for its narrowest line.
+            if p.g[k].orth && auto_min { p.ask_min = k
+                p.t.b[k].now_auto = true
+                let fl = Floats {}
+                p.lay(k, Cs { aw: cw, pw: cw, ph: ch, shrink: true, fw: cross, ah: 0.0 }, mut fl, 0.0, 0.0)
+                p.t.b[k].now_auto = false
+                p.ask_min = NONE
+                if base < 0.0 { base = cont }
+                cont = p.t.b[k].h }
             if cross < 0.0 && !repl && !(p.g[k].ratio > 0.0 && spec >= 0.0) { cross = p.t.b[k].w } }
         if base < 0.0 { base = cont } }
     else {
@@ -500,9 +523,16 @@ fn Page.flex_base(mut p: Page, b: u64, k: u64, col: bool, cw: f64, ch: f64, ai: 
             let ask = (p.t.b[k].mmin + pc, p.t.b[k].mmax + pc)
             if pc > 0.0 && is_tab(p.g[k].disp) { ask = p.table_pads(k) }
             cont = ask.0
-            if base < 0.0 { base = if p.g[k].orth { let fl = Floats {}
-                    p.lay(k, Cs { aw: cw, pw: cw, ph: ch, shrink: true, ah: hh }, mut fl, 0.0, 0.0)
-                    p.t.b[k].w } else { ask.1 } } } }
+            if p.g[k].orth { // Its lines run across: how wide it is follows from how tall it stands.
+                if spec >= 0.0 { p.ask = k
+                    p.t.b[k].now_auto = true }
+                let fl = Floats {}
+                p.lay(k, Cs { aw: cw, pw: cw, ph: ch, shrink: true, ah: hh, fh: if it.stretch && !wrap { cross } else { -1.0 }, fhd: true }, mut fl, 0.0, 0.0)
+                p.t.b[k].now_auto = false
+                p.ask = NONE
+                cont = p.t.b[k].w
+                if base < 0.0 { base = cont } }
+            else if base < 0.0 { base = ask.1 } } }
     base = bs.pass(base, e, p.g[k].bb)
     if bs.k == .Auto && spec < 0.0 { base = (if col { p.g[k].h } else { p.g[k].w }).pass(base, e, p.g[k].bb) }
     it.base = fmax(base, e)
@@ -528,7 +558,7 @@ fn Page.flex_base(mut p: Page, b: u64, k: u64, col: bool, cw: f64, ch: f64, ai: 
     if mx.k != .None { let q = if col { if mx.k == .Px { p.len_h(k, mx, cs) } else if mx.k is .MinC | .MaxC | .FitC { p.auto_height(k, Cs { aw: cw, pw: cw, ph: ch, shrink: true, fw: cross }) } else { -1.0 } } else { p.len_w(k, mx, cs) }
         if q >= 0.0 { it.mx = fmax(q, e)
             if auto_min { it.mn = fmin(it.mn, it.mx) } } }
-    if !col && p.g[k].disp is .Table | .InlineTable { it.mn = fmax(it.mn, if p.pct_pads(k, cw) > 0.0 { p.table_pads(k).0 } else { p.mm_of(k) }) }
+    if !col && p.g[k].disp is .Table | .InlineTable { it.mn = fmax(it.mn, if p.pct_pads(k, cw) > 0.0 { p.table_pads(k).0 } else if p.g[k].orth { cont } else { p.mm_of(k) }) }
     it.mn = fmax(it.mn, e)
     it.hyp = fmax(fmin(it.base, it.mx), it.mn)
     it

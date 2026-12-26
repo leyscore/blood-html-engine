@@ -282,6 +282,43 @@ fn rect_blur(x0: f64, y0: f64, x1: f64, y1: f64, sg: f64, lim: Ir) -> Option<Mas
     .Some(m)
 }
 /// `solid`: the box has an opaque colour behind it.
+/// A blurred rounded box on whole pixels. Past `nw` by `nh`, its middle is the same all along: a small one is blurred and its middle drawn out.
+fn stretched_blur(x: f64, y: f64, w: f64, h: f64, r: Rad, nw: f64, nh: f64, sg: f64, lim: Ir) -> Mask {
+    let sw = fmin(w, ceil(nw) + 9.0)
+    let sh = fmin(h, ceil(nh) + 9.0)
+    // What would be blurred without this: the part that shows, and around it what the blur reaches.
+    let z0 = ceil(sg * 3.0) + 1.0
+    let vw = fmin(x + w, lim.x1.to_f64() + z0) - fmax(x, lim.x0.to_f64() - z0)
+    let vh = fmin(y + h, lim.y1.to_f64() + z0) - fmax(y, lim.y0.to_f64() - z0)
+    if vw <= 0.0 || vh <= 0.0 || sw * sh > vw * vh * 0.7 { return blurred(rr(x, y, w, h, r), sg, sg, lim) }
+    let m = blurred(rr(x, y, sw, sh, r), sg, sg, Ir { x0: x.to_i64() - 100000, y0: y.to_i64() - 100000, x1: x.to_i64() + 100000, y1: y.to_i64() + 100000 })
+    if m.w == 0 { return m }
+    let dx = (w - sw).to_i64()
+    let dy = (h - sh).to_i64()
+    // Where the middle is: beyond what the corners and the blur reach on each side.
+    let far = nw - (fmax(r.r[0], r.r[6]) + fmax(r.r[2], r.r[4]))
+    let mx = (x - m.x.to_f64() + fmax(r.r[0], r.r[6]) + far / 2.0).to_i64() + 3
+    let my = (y - m.y.to_f64() + fmax(r.r[1], r.r[3]) + far / 2.0).to_i64() + 3
+    let z = Ir { x0: m.x, y0: m.y, x1: m.x + m.w.to_i64() + dx, y1: m.y + m.h.to_i64() + dy }.cut(lim.wide(1))
+    if z.empty() { return Mask { x: 0, y: 0, w: 0, h: 0, a: [] } }
+    let ow = (z.x1 - z.x0).to_u64()
+    let oh = (z.y1 - z.y0).to_u64()
+    let o = Mask { x: z.x0, y: z.y0, w: ow, h: oh, a: Vec.filled<u8>(ow * oh, 0) }
+    // The columns on the left, those drawn out, those on the right.
+    let c0 = z.x0 - m.x
+    let c1 = z.x1 - m.x
+    let a = iclamp(mx, c0, c1)
+    let b = iclamp(mx + dx, c0, c1)
+    for j in 0..oh { let t = z.y0 + j.to_i64() - m.y
+        let q = (if t < my { t } else if t < my + dy { my } else { t - dy }).to_u64() * m.w
+        let k = j * ow
+        for i in c0..a { o.a[k + (i - c0).to_u64()] = m.a[q + i.to_u64()] }
+        let v = m.a[q + mx.to_u64()]
+        for i in (a - c0).to_u64()..(b - c0).to_u64() { o.a[k + i] = v }
+        for i in b..c1 { o.a[k + (i - c0).to_u64()] = m.a[q + (i - dx).to_u64()] } }
+    o
+}
+fn iclamp(v: i64, a: i64, b: i64) -> i64 { if v < a { a } else if v > b { b } else { v } }
 fn shadow_out(v: Shadow, col: Color, x: f64, y: f64, w: f64, h: f64, rad: Rad, solid: bool, mut c: Canvas, cx: Cx) {
     if col.a <= 0.0 || w + v.spread * 2.0 <= 0.0 || h + v.spread * 2.0 <= 0.0 { return }
     let q = rr(x + v.x - v.spread, y + v.y - v.spread, w + v.spread * 2.0, h + v.spread * 2.0, fit_rad(grown_rad(rad, v.spread), w + v.spread * 2.0, h + v.spread * 2.0)).map(cx.m)
@@ -302,7 +339,7 @@ fn shadow_out(v: Shadow, col: Color, x: f64, y: f64, w: f64, h: f64, rad: Rad, s
             else { for z in 0..8 { r.r[z] *= k }
                 let x0 = floor(g.0 + 0.001)
                 let y0 = floor(g.1 + 0.001)
-                blurred(rr(x0, y0, ceil(g.2 - 0.001) - x0, ceil(g.3 - 0.001) - y0, r), sg, sg, lim) } }
+                stretched_blur(x0, y0, ceil(g.2 - 0.001) - x0, ceil(g.3 - 0.001) - y0, r, nw, nh, sg, lim) } }
     if m.w == 0 { return }
     // The box itself stays clear of its shadow.
     let e = if solid && w * cx.k > 2.0 && h * cx.k > 2.0 { 1.0 / cx.k } else { 0.0 }
@@ -575,7 +612,7 @@ fn Page.stretches(p: Page, im: Image, s: u64) -> bool {
 /// Natural width, height and ratio of an image; -1 or 0 when absent.
 fn Page.image_size(p: Page, im: Image, s: u64) -> (f64, f64, f64) {
     if im is .Url(u) { let i = p.pic_as(u, s)
-        let k = p.x.st[s].i.zoom
+        let k = p.x.st[s].i.zoom / dense(u).1
         if i != NONE { return (if p.pics[i].w > 0.0 { p.pics[i].w * k } else { p.pics[i].w }, if p.pics[i].h > 0.0 { p.pics[i].h * k } else { p.pics[i].h }, p.pics[i].ratio) }
         return (0.0, 0.0, 0.0) }
     (-1.0, -1.0, 0.0)
@@ -761,6 +798,22 @@ fn Page.stops_of(p: Page, s: u64, g: Gradient, len: f64) -> (Vec<Stop>, Vec<f64>
         let k = (j - i + 1).to_f64()
         for q in i..j { at[q] = a + (at[j] - a) * (q - i + 1).to_f64() / k }
         i = j }
+    // A channel left out takes that of each neighbour on its side.
+    if v.any({ q => q.c.none != 0 }) && n > 1 {
+        let tv: Vec<Stop> = []
+        let ta: Vec<f64> = []
+        for i in 0..n {
+            if v[i].hint || v[i].c.none == 0 { tv.push(v[i]); ta.push(at[i]); continue }
+            for k in 0..2 {
+                let j = i
+                if k == 0 { while j > 0 { j -= 1; if !v[j].hint { break } } } else { while j + 1 < n { j += 1; if !v[j].hint { break } } }
+                if j == i { continue }
+                let q = v[i]
+                q.c = q.c.fill_from(v[j].c, g.space)
+                tv.push(q); ta.push(at[i]) } }
+        v = move tv
+        at = move ta
+        n = v.len() }
     // Hints become a few stops along a curve.
     let any = false
     for q in v { if q.hint { any = true } }
@@ -1385,8 +1438,15 @@ fn Page.outline(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
     if p.x.st[s].out_s == .None && !p.x.st[s].out_auto || p.x.st[s].i.vis != 0 || p.t.b[b].ph != NONE || p.g[b].disp is .Col | .ColGroup && p.t.b[b].k != .Repl { return }
     if p.piece(b, x, y) is .Some(q) { p.outline_rect(s, b, q.0, q.1, q.2, q.3, mut c, cx)
         return }
-    if p.sl.on && !p.in_slice(x, y, p.t.b[b].w) { return }
     let (w, h) = (p.t.b[b].w, p.t.b[b].h)
+    // Each piece in its column has a whole line around it.
+    if p.sl.on && !p.mono(b) && p.t.b[b].k == .Block { let v = match p.sl.ax { 0 => (p.sl.lo - y, p.sl.hi - y, h), 1 => (p.sl.lo - x, p.sl.hi - x, w), _ => (x + w - p.sl.lo, x + w - p.sl.hi, w) }
+        if (v.0 > 0.004 || v.1 < v.2 - 0.004) && !(p.torn && fabs(v.2 - (match p.sl.ax { 0 => p.sl.end - y, 1 => p.sl.end - x, _ => x + w - p.sl.end })) <= 0.004) { let a = fmax(v.0, 0.0)
+            let z = fmin(v.1, v.2)
+            if z <= a + 0.004 { return }
+            match p.sl.ax { 0 => p.outline_rect(s, b, x, y + a, w, z - a, mut c, cx), 1 => p.outline_rect(s, b, x + a, y, z - a, h, mut c, cx), _ => p.outline_rect(s, b, x + w - z, y, z - a, h, mut c, cx) }
+            return } }
+    if p.sl.on && !p.in_slice(x, y, p.t.b[b].w) { return }
     if p.torn && p.sl.on && !p.mono(b) { let v = match p.sl.ax { 0 => (p.sl.lo - y, p.sl.end - y, h), 1 => (p.sl.lo - x, p.sl.end - x, w), _ => (x + w - p.sl.lo, x + w - p.sl.end, w) }
         if fabs(v.2 - v.1) <= 0.004 { let t = p.shown_to(b, v.0, v.1)
             match p.sl.ax { 0 => p.outline_rect(s, b, x, y, w, t, mut c, cx), 1 => p.outline_rect(s, b, x, y, t, h, mut c, cx), _ => p.outline_rect(s, b, x + w - t, y, t, h, mut c, cx) }
@@ -1430,6 +1490,51 @@ fn Page.outline_rect(mut p: Page, s: u64, b: u64, x: f64, y: f64, w: f64, h: f64
     p.borders(z, x0 - e, y0 - e, w0 + e * 2.0, h0 + e * 2.0, [t, t, t, t], round_, mut c, cx)
     let _ = p.x.st.try_pop()
 }
+
+/// The outline of a box in several pieces: one line around what they cover together.
+fn Page.outline_all(mut p: Page, s: u64, v: Vec<(f64, f64, f64, f64)>, mut c: Canvas, cx: Cx) {
+    let t = p.x.st[s].out_w
+    let st = p.x.st[s].out_s
+    if v.len() < 2 || v.len() > 400 || !(st is .Solid | .Double) || p.x.st[s].out_auto { for r in v { p.outline_rect(s, NONE, r.0, r.1, r.2, r.3, mut c, cx) }
+        return }
+    if t <= 0.0 { return }
+    let o = p.x.st[s].out_off
+    let col = p.x.st[s].col(p.x.st[s].out_c)
+    let q: Vec<[f64; 4]> = []
+    for r in v { q.push([sn(r.0, cx) - o, sn(r.1, cx) - o, sn(r.0 + r.2, cx) + o, sn(r.1 + r.3, cx) + o]) }
+    if st == .Double && t >= 3.0 { let k = ceil(t / 3.0)
+        rim_all(q, 0.0, k, col, mut c, cx)
+        rim_all(q, t - k, t, col, mut c, cx) }
+    else { rim_all(q, 0.0, t, col, mut c, cx) } }
+fn in_any(q: Vec<[f64; 4]>, x: f64, y: f64, e: f64) -> bool { q.any({ r => x > r[0] - e && x < r[2] + e && y > r[1] - e && y < r[3] + e }) }
+/// Whether all that is closer than `d` to a point is in one of the rectangles made larger by `e`.
+fn well_in(q: Vec<[f64; 4]>, x: f64, y: f64, e: f64, d: f64) -> bool {
+    let xs: Vec<f64> = [x - d + 0.001, x + d - 0.001]
+    let ys: Vec<f64> = [y - d + 0.001, y + d - 0.001]
+    for r in q { for v in [r[0] - e - 0.001, r[0] - e + 0.001, r[2] + e - 0.001, r[2] + e + 0.001] { if v > x - d && v < x + d { xs.push(v) } }
+        for v in [r[1] - e - 0.001, r[1] - e + 0.001, r[3] + e - 0.001, r[3] + e + 0.001] { if v > y - d && v < y + d { ys.push(v) } } }
+    for u in xs { for v in ys { if !in_any(q, u, v, e) { return false } } }
+    true }
+/// Fills a line around what rectangles made larger by `e1` cover together, as thick as `e1 - e0`.
+fn rim_all(q: Vec<[f64; 4]>, e0: f64, e1: f64, col: Color, mut c: Canvas, cx: Cx) {
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    // Where the edge moved out ends, and that moved in again by the width of the line.
+    let d = e1 - e0
+    for r in q { for e in [e1, e0, e1 + d] { xs.push(r[0] - e); xs.push(r[2] + e); ys.push(r[1] - e); ys.push(r[3] + e) } }
+    xs.sort_by { (a: f64, b: f64) -> Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    ys.sort_by { (a: f64, b: f64) -> Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    for j in 1..ys.len() { if ys[j] - ys[j - 1] < 0.001 { continue }
+        let y = (ys[j] + ys[j - 1]) / 2.0
+        let from: f64 = 0.0
+        let on = false
+        for i in 1..xs.len() { if xs[i] - xs[i - 1] < 0.001 { continue }
+            let x = (xs[i] + xs[i - 1]) / 2.0
+            let z = in_any(q, x, y, e1) && !well_in(q, x, y, e1, e1 - e0)
+            if z && !on { from = xs[i - 1] }
+            if !z && on { c.rect(from, ys[j - 1], xs[i - 1] - from, ys[j] - ys[j - 1], col, cx) }
+            on = z }
+        if on { c.rect(from, ys[j - 1], xs[xs.len() - 1] - from, ys[j] - ys[j - 1], col, cx) } } }
 
 // Tables and columns ---------------------------------------------------------------
 

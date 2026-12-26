@@ -62,6 +62,8 @@ pub struct Env {
     /// What `zoom` makes of a pixel.
     z: f64 = 1.0
     fs: f64 = 16.0
+    /// Sizes the font asks for in formulas, for a script and for a script of a script.
+    scr: [f64; 2] = [0.0; 2]
     rfs: f64 = 16.0
     /// x-height, zero, capitals and ideograph of the root element, for a pixel of size one.
     rm: [f64; 4] = [8.0, 8.0, 11.0, 16.0]
@@ -323,7 +325,8 @@ pub fn read_time(t: [Tok], mut i: u64, e: Env) -> Option<f64> {
 // Colours --------------------------------------------------------------------
 
 /// Non-premultiplied sRGB, 0 to 1. `cur` stands for `currentcolor`.
-@derive(Copy, Eq) pub struct Color { r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0, a: f64 = 0.0, cur: bool = false }
+/// `none`: channels written `none`, a bit each and 8 for alpha, in the space `nsp` the colour was written in.
+@derive(Copy, Eq) pub struct Color { r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0, a: f64 = 0.0, cur: bool = false, none: u8 = 0, nsp: u8 = 0 }
 
 pub fn rgb8(v: u32) -> Color { Color { r: ((v >> 16) & 255).to_f64() / 255.0, g: ((v >> 8) & 255).to_f64() / 255.0, b: (v & 255).to_f64() / 255.0, a: 1.0 } }
 pub const CUR: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0, cur: true }
@@ -355,7 +358,7 @@ fn system_color(n: str, dark: bool) -> Option<u32> {
     }
 }
 
-fn named_color(n: str) -> Option<u32> {
+pub fn named_color(n: str) -> Option<u32> {
     // `name` then six hex digits, sorted by nothing in particular.
     let b: [u8] = NAMES
     let w: [u8] = n
@@ -492,13 +495,44 @@ pub fn mix(a: Color, b: Color, t: f64, sp: u8, hue: u8) -> Color { mix_as(a, b, 
 fn trace_hue(h: f64) -> f64 { let d = 204.0 - h
     if d > 180.0 { d -= 360.0 } else if d < -180.0 { d += 360.0 }
     h + d / 2.0 }
+/// What a channel tells, so that `none` follows it from one space to another: 1 to 3 red, green and blue, 4 lightness, 5 strength, 6 hue, then those with no match.
+fn channel_role(sp: u8, i: u64) -> u8 {
+    match sp { 0 | 1 | 8 => 1 + i.to_u8(), 2 | 4 => [4u8, 7, 8][i], 3 | 5 => [4u8, 5, 6][i], 6 => [6u8, 5, 4][i], _ => [6u8, 9, 10][i] }
+}
+fn Color.lacks(c: Color, sp: u8, i: u64) -> bool {
+    if c.none == 0 { return false }
+    for k in 0..3 { if (c.none >> k.to_u8()) & 1 == 1 && (sp == c.nsp && k == i || sp != c.nsp && channel_role(c.nsp, k) == channel_role(sp, i)) { return true } }
+    false
+}
+/// Fills what `a` leaves out with what `b` says.
+pub fn Color.fill_from(a: Color, b: Color, sp: u8) -> Color {
+    if a.none == 0 { return a }
+    let x = to_space(a, sp)
+    let y = to_space(b, sp)
+    let any = false
+    for i in 0..3 { if a.lacks(sp, i) { x[i] = if b.lacks(sp, i) { 0.0 } else { y[i] }
+            any = true } }
+    let al = if a.none & 8 != 0 && b.none & 8 == 0 { b.a } else { a.a }
+    if !any { let r = a
+        r.a = al
+        r.none = 0
+        return r }
+    let v = from_space(x, sp)
+    Color { r: v[0], g: v[1], b: v[2], a: al }
+}
 /// `grad`: as gradients do, where greys keep a trace of a hue in Oklch.
-fn mix_as(a: Color, b: Color, t: f64, sp: u8, hue: u8, grad: bool) -> Color {
+fn mix_as(a0: Color, b0: Color, t: f64, sp: u8, hue: u8, grad: bool) -> Color {
+    let a = a0
+    let b = b0
+    if a0.none & 8 != 0 && b0.none & 8 == 0 { a.a = b0.a } else if b0.none & 8 != 0 { b.a = a0.a }
     let al = a.a + (b.a - a.a) * t
     if al <= 0.0 { return Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } }
     let x = to_space(a, sp)
     let y = to_space(b, sp)
     let ha = hue_axis(sp)
+    if a.none | b.none != 0 { for i in 0..3 { let na = a.lacks(sp, i)
+            let nb = b.lacks(sp, i)
+            if na && nb { x[i] = 0.0; y[i] = 0.0 } else if na { x[i] = y[i] } else if nb { y[i] = x[i] } } }
     // A colour without hue takes the other's.
     if ha < 3 {
         let ca = if ha == 2 { x[1] < 0.0004 || sp == 5 && x[1] < 0.02 } else { x[1] < 0.0001 && sp == 6 }
@@ -523,7 +557,7 @@ fn mix_as(a: Color, b: Color, t: f64, sp: u8, hue: u8, grad: bool) -> Color {
     Color { r: r[0], g: r[1], b: r[2], a: al }
 }
 
-fn clamp_c(c: Color) -> Color { Color { r: fclamp(c.r, 0.0, 1.0), g: fclamp(c.g, 0.0, 1.0), b: fclamp(c.b, 0.0, 1.0), a: fclamp(c.a, 0.0, 1.0) } }
+fn clamp_c(c: Color) -> Color { Color { r: fclamp(c.r, 0.0, 1.0), g: fclamp(c.g, 0.0, 1.0), b: fclamp(c.b, 0.0, 1.0), a: fclamp(c.a, 0.0, 1.0), none: c.none, nsp: c.nsp } }
 
 /// One channel: number, percentage (of `full`), angle or `none`; with relative colours, channel names too.
 fn channel(t: [Tok], mut i: u64, e: Env, full: f64, names: [str], vals: [f64]) -> Option<f64> {
@@ -635,6 +669,7 @@ fn color_fn(f: str, t: [Tok], e: Env) -> Option<Color> {
     let commas = false
     let plain = false
     let nones = false
+    let lack: u8 = 0
     let hue_pc = false
     let was_num: Option<bool> = .None
     for k in 0..3 {
@@ -651,7 +686,8 @@ fn color_fn(f: str, t: [Tok], e: Env) -> Option<Color> {
         let pc = t[was].k == .Pct
         if k == 0 { hue_pc = pc }
         if was_num is .None && !is_math(t[was]) { was_num = .Some(pc) }
-        if t[was].is_ident("none") { nones = true }
+        if t[was].is_ident("none") { nones = true
+            lack |= 1u8 << k.to_u8() }
         if (f is "hsl" | "hsla") { if k == 0 && pc { return .None }
             if k > 0 && !pc && !is_math(t[was]) { plain = true } }
         else if !is_math(t[was]) { if was_num is .Some(q) { if q != pc { plain = true } } }
@@ -663,6 +699,8 @@ fn color_fn(f: str, t: [Tok], e: Env) -> Option<Color> {
     if i < t.len() {
         if !(t[i].k == .Comma && commas || t[i].is_delim('/') && !commas) { return .None }
         i += 1
+        skip_ws(t, mut i)
+        if i < t.len() && t[i].is_ident("none") { lack |= 8 }
         let .Some(x) = channel(t, mut i, e, 1.0, names, vals) else { return .None }
         al = fclamp(x, 0.0, 1.0)
         skip_ws(t, mut i)
@@ -679,7 +717,8 @@ fn color_fn(f: str, t: [Tok], e: Env) -> Option<Color> {
         _ => predefined(space, v)
     }
     // Channels are kept at 8 bits, as Chromium does for the legacy syntaxes.
-    let out = Color { r: c[0], g: c[1], b: c[2], a: al }
+    let out = Color { r: c[0], g: c[1], b: c[2], a: al, none: lack }
+    if lack != 0 { out.nsp = match f { "hsl" | "hsla" => 6, "hwb" => 7, "lab" => 4, "lch" => 5, "oklab" => 2, "oklch" => 3, _ => if space == "srgb-linear" { 1 } else if space.starts_with("xyz") { 8 } else { 0 } } }
     if !e.wide || !(f is "lab" | "lch" | "oklab" | "oklch" | "color") { out = clamp_c(out) }
     if (f is "rgb" | "rgba" | "hsl" | "hsla" | "hwb") { out.r = round(out.r * 255.0) / 255.0; out.g = round(out.g * 255.0) / 255.0; out.b = round(out.b * 255.0) / 255.0
         // One made from another colour was converted with it.
@@ -691,7 +730,7 @@ fn color_fn(f: str, t: [Tok], e: Env) -> Option<Color> {
 fn from_p3(c: Color, e: Env) -> Color {
     if !e.p3 { return c }
     let v = predefined("display-p3", [c.r, c.g, c.b])
-    clamp_c(Color { r: v[0], g: v[1], b: v[2], a: c.a })
+    clamp_c(Color { r: v[0], g: v[1], b: v[2], a: c.a, none: c.none, nsp: c.nsp })
 }
 
 fn predefined(space: str, v: [f64; 3]) -> [f64; 3] {

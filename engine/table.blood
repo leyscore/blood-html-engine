@@ -633,7 +633,7 @@ fn Page.table(mut p: Page, b: u64, cs: Cs) {
             sy[r] = ys[r] } }
     // Cells, at their final height. The last baseline is the one of the last row, when there is text on it.
     let end = NOBASE
-    let edge: f64 = 0.0
+    let edge: f64 = -1.0
     let its: Vec<FrIt> = []
     // Break values of rows and sections, for the rows at their edges.
     let brs: Vec<(u8, u8)> = []
@@ -681,7 +681,7 @@ fn Page.table(mut p: Page, b: u64, cs: Cs) {
     if nc == 0 && p.fon() { p.ftall(0.0, eh); p.ffirst(0.0, eh) }
     // A first row without cells still has a line: its top.
     if nr > 0 && !cells.any({ q => q.r == 0 }) { p.t.b[b].base = oy + ys[0] }
-    if p.t.b[b].base <= NOBASE && edge > 0.0 { p.t.b[b].base = oy + ys[0] + edge }
+    if p.t.b[b].base <= NOBASE && edge >= 0.0 { p.t.b[b].base = oy + ys[0] + edge }
     if its.len() > 0 { let y2: Vec<f64> = []
         for r in 0..nr { y2.push(oy + ys[r]) }
         let foot = if p.tabs[ti].bot.len() == 0 { p.t.b[b].bor[2] + p.t.b[b].pad[2] } else { 0.0 }

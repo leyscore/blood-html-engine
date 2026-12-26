@@ -1,0 +1,8 @@
+/// `engine.bench`: the Blood engine behind the bench's common commands.
+Package {
+    name: "engine.bench"
+    version: "0.1.0"
+    entry: "engine.bench.main"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [Dep { name: "engine" }, Dep { name: "engine.files", caps: [.Fs, .Env] }]
+}

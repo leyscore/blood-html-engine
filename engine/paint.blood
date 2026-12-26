@@ -143,11 +143,11 @@ fn Page.paint_root(mut p: Page, mut c: Canvas, cx0: Cx) {
 fn Page.is_layer(p: Page, k: u64) -> bool {
     if p.t.b[k].k == .Text { return false }
     let s = p.t.b[k].st
-    if p.t.cutups.len() > 0 && p.cut_of(k) != NONE { return true }
+    if p.t.cutups.len() > 0 && (p.cut_of(k) != NONE || p.top_group(k) != NONE) { return true }
     if p.t.b[k].anon || p.t.b[k].marker { return false }
     if p.x.st[s].pos != .Static { return true }
-    if p.x.st[s].z is .Some(_) { if p.flex_item(k) { return true } }
-    if p.t.b[k].k == .Inline { return p.x.st[s].op < 1.0 || p.x.st[s].filter.len() > 0 || p.x.st[s].backdrop.len() > 0 || p.x.st[s].blend != 0 || p.x.st[s].isolate || p.x.st[s].has_mask() || !(p.x.st[s].clip is .None) }
+    if p.x.st[s].z is .Some(_) || (p.x.st[s].will & 32) != 0 { if p.flex_item(k) { return true } }
+    if p.t.b[k].k == .Inline { return p.x.st[s].op < 1.0 || (p.x.st[s].will & 4) != 0 || p.x.st[s].filter.len() > 0 || p.x.st[s].backdrop.len() > 0 || p.x.st[s].blend != 0 || p.x.st[s].isolate || p.x.st[s].has_mask() || !(p.x.st[s].clip is .None) }
     p.x.st[s].stacks()
 }
 /// Style of the split inline that makes a layer of the block `k` it holds, or NONE.
@@ -155,18 +155,29 @@ fn Page.cut_of(p: Page, k: u64) -> u64 {
     if p.t.b[k].k is .Inline | .Text { return NONE }
     let g = p.t.b[k].gi
     while g != NONE { let s = p.t.b[p.t.cutups[g].first].st
-        if p.x.st[s].op < 1.0 || p.x.st[s].pos != .Static || p.x.st[s].filter.len() > 0 { return s }
+        if p.whole.contains(g) { g = p.t.cutups[g].up
+            continue }
+        if p.x.st[s].op < 1.0 || p.x.st[s].pos != .Static || p.x.st[s].filter.len() > 0 || (p.x.st[s].will & 4) != 0 { return s }
         g = p.t.cutups[g].up }
     NONE }
+/// The outermost split inline around the piece `k` that makes a stacking context, of those not being painted yet.
+fn Page.top_group(p: Page, k: u64) -> u64 {
+    if p.t.cutups.len() == 0 || p.t.b[k].k == .Text { return NONE }
+    let r = NONE
+    let g = p.t.b[k].gi
+    while g != NONE { let s = p.t.b[p.t.cutups[g].first].st
+        if !p.whole.contains(g) && (p.x.st[s].op < 1.0 || (p.x.st[s].will & 4) != 0 || p.x.st[s].filter.len() > 0 || p.x.st[s].backdrop.len() > 0 || p.x.st[s].blend != 0 || p.x.st[s].isolate || p.x.st[s].has_mask() || !(p.x.st[s].clip is .None) || p.x.st[s].pos is .Sticky | .Fixed || p.x.st[s].pos != .Static && p.x.st[s].z is .Some(_)) { r = g }
+        g = p.t.cutups[g].up }
+    r }
 fn Page.is_stack(p: Page, k: u64) -> bool {
     if k == p.t.root || k == p.alone { return true }
     if p.t.cutups.len() > 0 { let g = p.cut_of(k)
-        if g != NONE && (p.x.st[g].op < 1.0 || p.x.st[g].filter.len() > 0 || p.x.st[g].z is .Some(_)) { return true } }
+        if g != NONE && (p.x.st[g].op < 1.0 || p.x.st[g].filter.len() > 0 || (p.x.st[g].will & 4) != 0 || p.x.st[g].z is .Some(_)) { return true } }
     let s = p.t.b[k].st
-    if p.x.st[s].z is .Some(_) { if p.x.st[s].pos != .Static || p.flex_item(k) { return true } }
+    if p.x.st[s].z is .Some(_) || (p.x.st[s].will & 32) != 0 { if p.x.st[s].pos != .Static || p.flex_item(k) { return true } }
     p.x.st[s].stacks()
 }
-struct Zed { z: i64, n: u64, b: u64 }
+struct Zed { z: i64, n: u64, b: u64, g: u64 = NONE }
 fn Page.gather(p: Page, b: u64, mut out: Vec<Zed>) {
     if p.t.b[b].k == .Repl { return }
     let kids: Vec<u64> = []
@@ -174,6 +185,13 @@ fn Page.gather(p: Page, b: u64, mut out: Vec<Zed>) {
     if p.flex_like(b) { p.by_order(mut kids) }
     for k in kids {
         if p.t.b[k].k == .Text || p.t.b[k].skip || p.is_hid(k) { continue }
+        let g = p.top_group(k)
+        if g != NONE { if out.any({ q => q.g == g }) { continue }
+            let s = p.t.b[p.t.cutups[g].first].st
+            let z: i64 = 0
+            if p.x.st[s].z is .Some(v) { if p.x.st[s].pos != .Static { z = v } }
+            out.push(Zed { z, n: out.len(), b: k, g })
+            continue }
         if p.is_layer(k) {
             let z: i64 = 0
             if p.x.st[p.t.b[k].st].z is .Some(v) { if p.x.st[p.t.b[k].st].pos != .Static || p.flex_item(k) { z = v } }
@@ -184,7 +202,7 @@ fn Page.gather(p: Page, b: u64, mut out: Vec<Zed>) {
         } else { p.gather(k, mut out) }
     }
 }
-fn Page.flex_like(p: Page, b: u64) -> bool { p.t.b[b].k == .Block && p.g[b].disp is .Flex | .InlineFlex | .Grid | .InlineGrid }
+fn Page.flex_like(p: Page, b: u64) -> bool { p.t.b[b].k == .Block && !p.g[b].math && p.g[b].disp is .Flex | .InlineFlex | .Grid | .InlineGrid }
 /// Its `order`, which boxes taken out of the flow do not have.
 fn Page.rank(p: Page, k: u64) -> i64 { if p.t.b[k].k == .Text || p.g[k].pos is .Absolute | .Fixed { 0 } else { p.x.st[p.t.b[k].st].order } }
 fn Page.by_order(p: Page, mut v: Vec<u64>) {
@@ -277,6 +295,17 @@ fn Page.clip_chain(mut p: Page, k: u64, r: u64, mut c: Canvas, cx: Cx) -> Cx {
 fn Page.layer(mut p: Page, b: u64, mut c: Canvas, cx0: Cx) {
     let s = p.t.b[b].st
     let cx = cx0
+    if !p.solo && p.top_group(b) != NONE { let g = p.top_group(b)
+        if p.sl.on && !p.busy.contains(g) { p.busy.push(g)
+            for q in p.t.cutups[g].all.clone() { if p.t.b[q].k != .Text && p.x.st[p.t.b[q].st].is_oof() { continue } // The lines it stands in have it.
+                p.solo = true
+                p.layer(q, mut c, cx)
+                p.solo = false }
+            let _ = p.busy.try_pop()
+            return }
+        if !p.busy.contains(g) { p.layer_fx(b, mut c, cx)
+            return }
+        p.solo = true }
     if p.deep(b) { p.space(b, mut c, cx); return }
     if p.x.st[s].has_tf() && p.t.b[b].k != .Inline {
         let m = p.own4(b)
@@ -290,6 +319,9 @@ fn Page.layer(mut p: Page, b: u64, mut c: Canvas, cx0: Cx) {
     p.layer_fx(b, mut c, cx)
 }
 /// Whether something in the stacking context of `b` blends with what is behind it.
+/// The same for a split inline and all of its pieces.
+fn Page.blend_group(p: Page, g: u64) -> bool { for k in p.t.cutups[g].all { if p.t.b[k].k != .Text && (p.x.st[p.t.b[k].st].blend != 0 || !p.is_stack(k) && p.blend_in(k)) { return true } }
+    false }
 fn Page.blend_in(p: Page, b: u64) -> bool {
     if p.t.b[b].k == .Repl { return p.t.b[b].rk == .Svg && p.t.b[b].node != NONE && p.blend_node(p.t.b[b].node) }
     for k in p.t.b[b].kids { if p.t.b[k].k == .Text { continue }
@@ -302,6 +334,7 @@ fn Page.blend_node(p: Page, n: u64) -> bool {
         if p.x.st[s].blend != 0 || p.blend_node(k) { return true } }
     false }
 fn Page.note_blends(mut p: Page) { p.blends = p.x.st.any({ s => s.blend != 0 })
+    p.outs = p.x.st.any({ s => s.out_s != .None || s.out_auto })
     p.backs = p.x.st.any({ s => s.backdrop.len() > 0 }) }
 fn Page.old_clip(p: Page, b: u64, mut c: Canvas, cx: Cx) -> Cx { if p.x.st[p.t.b[b].st].clip_rect.len() < 4 { return cx }
     let s = p.t.b[b].st
@@ -321,9 +354,15 @@ fn Page.layer_fx(mut p: Page, b: u64, mut c: Canvas, cx0: Cx) {
     // Set by whoever has shown what is behind already.
     let hush = p.no_back
     p.no_back = false
-    let real = p.is_stack(b)
+    let g = if p.solo { NONE } else { p.top_group(b) }
+    p.solo = false
+    // Box that effects refer to.
+    let from = b
+    if g != NONE { from = p.t.cutups[g].first
+        s = p.t.b[from].st }
+    let real = g != NONE || p.is_stack(b)
     let op = p.x.st[s].op
-    if p.t.cutups.len() > 0 { let g = p.cut_of(b)
+    if g == NONE && p.t.cutups.len() > 0 { let g = p.cut_of(b)
         if g != NONE { op *= p.x.st[g].op
             if p.x.st[g].filter.len() > 0 && p.x.st[s].filter.len() == 0 { s = g } } }
     if op <= 0.0 { return }
@@ -334,16 +373,19 @@ fn Page.layer_fx(mut p: Page, b: u64, mut c: Canvas, cx0: Cx) {
     let back = p.x.st[s].backdrop.len() > 0 && b != p.t.root
     let bound = p.backs && b != p.t.root && (shape || (p.x.st[s].will & 4) != 0)
     let keep = c.cl.len()
-    let (ox, oy) = p.origin(b)
+    let (ox, oy) = p.origin(from)
     if p.x.st[s].clip_rect.len() > 0 { if p.x.st[s].is_abs() { cx = p.old_clip(b, mut c, cx) } }
     let shaped = false
-    if shape { let q = p.clip_shape(s, b, ox, oy)
+    if shape { let q = p.clip_shape(s, from, ox, oy)
         if q is .Some(z) { shaped = true
             cx = c.clip(z.0, z.1, cx, false) }
         if cx.r.empty() { c.cl.truncate(keep); return } }
-    if op < 1.0 || fx || blend != 0 || mask || back || bound || shape && !shaped || p.blends && real && b != p.t.root && p.blend_in(b) {
+    if op < 1.0 || fx || blend != 0 || mask || back || bound || shape && !shaped || p.blends && real && b != p.t.root && p.blend_in(b) || p.blends && g != NONE && p.blend_group(g) {
         // A surface of its own, just large enough.
         let i = p.ink(b)
+        if g != NONE { for q in p.t.cutups[g].all { if p.t.b[q].k != .Text { join4(mut i, p.ink_turned(q)) } }
+            let f = p.filter_reach(s)
+            i = (i.0 - f, i.1 - f, i.2 + f, i.3 + f) }
         let q = cx.m.box_(i.0, i.1, i.2 - i.0, i.3 - i.1)
         let reach = p.filter_reach(s) * cx.m.scale_of()
         if fx && b != NONE { let g: (f64, f64, f64, f64) = EMPTY
@@ -364,19 +406,20 @@ fn Page.layer_fx(mut p: Page, b: u64, mut c: Canvas, cx0: Cx) {
                 for f in p.x.st[s].filter { if !(f is .Blur(_) | .Drop(_) | .Url(_)) { tint(mut u, f) } }
                 c.s.push(move u)
                 if mask { p.apply_mask(s, b, (ox, oy, p.t.b[b].w, p.t.b[b].h), mut c, Cx { m: cx.m, r, k: cx.k }) }
-                if shape && !shaped { p.svg_clip(s, b, ox, oy, mut c, Cx { m: cx.m, r, k: cx.k }) }
+                if shape && !shaped { p.svg_clip(s, from, ox, oy, mut c, Cx { m: cx.m, r, k: cx.k }) }
                 if c.s.try_pop() is .Some(t) { let k = c.top()
                     c.s[k].compose(t, op, 0, cl, cx.r) } }
             c.s.push(Surf.make(r.x0, r.y0, (r.x1 - r.x0).to_u64(), (r.y1 - r.y0).to_u64()))
-            p.context(b, real, mut c, Cx { m: cx.m, r, k: cx.k })
-            if fx { p.filters(s, b, mut c, cx) }
+            if g != NONE { p.context_all(g, mut c, Cx { m: cx.m, r, k: cx.k }) } else { p.context(b, real, mut c, Cx { m: cx.m, r, k: cx.k }) }
+            if fx { p.filters(s, from, mut c, cx) }
             if mask { p.apply_mask(s, b, (ox, oy, p.t.b[b].w, p.t.b[b].h), mut c, Cx { m: cx.m, r, k: cx.k }) }
-            if shape && !shaped { p.svg_clip(s, b, ox, oy, mut c, Cx { m: cx.m, r, k: cx.k }) }
+            if shape && !shaped { p.svg_clip(s, from, ox, oy, mut c, Cx { m: cx.m, r, k: cx.k }) }
             if c.s.try_pop() is .Some(t) { let k = c.top()
                 c.s[k].compose(t, op, blend, cl, cx.r) }
         }
         c.cl = move cl
-    } else { p.context(b, real, mut c, cx) }
+    } else if g != NONE { p.context_all(g, mut c, cx) }
+    else { p.context(b, real, mut c, cx) }
     c.cl.truncate(keep)
 }
 
@@ -387,7 +430,13 @@ fn Page.context(mut p: Page, b: u64, real: bool, mut c: Canvas, cx: Cx) {
         z.sort_by { (a: Zed, b: Zed) -> Ordering => if a.z != b.z { if a.z < b.z { .Less } else { .Greater } } else { cmp64(a.n, b.n) } } }
     if p.t.b[b].k == .Inline {
         for q in z { if q.z < 0 { p.sub(q.b, b, mut c, cx) } }
-        p.inline_layer(b, mut c, cx)
+        let u = p.up(b)
+        if u != NONE { let (x, y) = p.origin(u)
+            p.floats(b, x, y, mut c, cx) }
+        let rim = p.rim
+        for t in 0..(if p.outs { 2u64 } else { 1 }) { p.rim = t == 1
+            p.inline_layer(b, mut c, cx) }
+        p.rim = rim
         for q in z { if q.z >= 0 { p.sub(q.b, b, mut c, cx) } }
         return
     }
@@ -396,6 +445,58 @@ fn Page.context(mut p: Page, b: u64, real: bool, mut c: Canvas, cx: Cx) {
     for q in z { if q.z < 0 { p.sub(q.b, b, mut c, cx) } }
     p.phases(b, x, y, mut c, cx)
     for q in z { if q.z >= 0 { p.sub(q.b, b, mut c, cx) } }
+}
+/// The same for a split inline: its pieces, lines and blocks, are painted together.
+fn Page.context_all(mut p: Page, g: u64, mut c: Canvas, cx: Cx) {
+    p.whole.push(g)
+    let z: Vec<Zed> = []
+    let v: Vec<u64> = []
+    for k in p.t.cutups[g].all.clone() {
+        if p.t.b[k].k == .Text || p.t.b[k].skip || p.is_hid(k) { continue }
+        let h = p.top_group(k)
+        if h != NONE { if z.any({ q => q.g == h }) { continue }
+            let s = p.t.b[p.t.cutups[h].first].st
+            z.push(Zed { z: if p.x.st[s].pos == .Static { 0 } else if p.x.st[s].z is .Some(m) { m } else { 0 }, n: z.len(), b: k, g: h })
+            continue }
+        if p.t.b[k].k != .Inline && p.is_layer(k) { let s = p.t.b[k].st
+            z.push(Zed { z: if p.x.st[s].pos == .Static { 0 } else if p.x.st[s].z is .Some(m) { m } else { 0 }, n: z.len(), b: k })
+            if !p.is_stack(k) { p.gather(k, mut z) }
+            continue }
+        v.push(k)
+        p.gather(k, mut z) }
+    z.sort_by { (a: Zed, b: Zed) -> Ordering => if a.z != b.z { if a.z < b.z { .Less } else { .Greater } } else { cmp64(a.n, b.n) } }
+    for q in z { if q.z < 0 { p.sub_in(q.b, mut c, cx) } }
+    let rim = p.rim
+    for phase in 0..(if p.outs { 4u64 } else { 3 }) { p.rim = phase == 3
+        for k in v { p.cut_piece(k, umin(phase, 2), mut c, cx) } }
+    p.rim = rim
+    for q in z { if q.z >= 0 { p.sub_in(q.b, mut c, cx) } }
+    let _ = p.whole.try_pop()
+}
+fn Page.sub_in(mut p: Page, k: u64, mut c: Canvas, cx: Cx) { p.sub(k, p.up(p.t.cutups[p.whole[p.whole.len() - 1]].first), mut c, cx) }
+/// One piece of a split inline, in one phase: backgrounds, floats or text.
+fn Page.cut_piece(mut p: Page, k: u64, phase: u64, mut c: Canvas, cx: Cx) {
+    if p.t.b[k].k == .Inline {
+        let u = p.up(k)
+        if u == NONE || phase == 0 { return }
+        if phase == 2 { p.inline_layer(k, mut c, cx)
+            return }
+        let (x, y) = p.origin(u)
+        p.floats(k, x, y, mut c, cx)
+        return }
+    let (x, y) = p.origin(k)
+    if phase == 0 { p.decor(k, x, y, mut c, cx) }
+    if p.t.b[k].k == .Repl { if phase == 2 { if p.rim { p.outline(k, x, y, mut c, cx) } else { p.replaced_paint(k, x, y, mut c, cx) } }
+        return }
+    let keep = c.cl.len()
+    let q = if p.clips(k) { p.clip_to(k, x, y, mut c, cx) } else { cx }
+    if !q.r.empty() { let m = p.t.b[k].mark
+        if phase == 0 { p.back(k, x, y, mut c, q) }
+        else if phase == 1 { p.floats(k, x, y, mut c, q) }
+        else { if m != NONE && !p.rim { p.marker_paint(k, m, x, y, mut c, q) }
+            p.front(k, x, y, mut c, q) } }
+    c.cl.truncate(keep)
+    if p.rim && phase == 2 { p.outline(k, x, y, mut c, cx) }
 }
 fn Page.sub(mut p: Page, k: u64, r: u64, mut c: Canvas, cx: Cx) {
     let keep = c.cl.len()
@@ -412,6 +513,8 @@ fn Page.sub(mut p: Page, k: u64, r: u64, mut c: Canvas, cx: Cx) {
 /// Everything in normal flow inside `b`: block backgrounds, floats, then text.
 fn Page.phases(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
     let keep = c.cl.len()
+    let rim = p.rim
+    p.rim = false
     let q = if p.clips(b) { p.clip_to(b, x, y, mut c, cx) } else { cx }
     if !q.r.empty() && p.t.b[b].k != .Repl {
         p.back(b, x, y, mut c, q)
@@ -419,7 +522,11 @@ fn Page.phases(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
         let m = p.t.b[b].mark
         if m != NONE { p.marker_paint(b, m, x, y, mut c, q) }
         p.front(b, x, y, mut c, q)
+        // Outlines come after all the text, whatever they are around.
+        if p.outs { p.rim = true
+            p.front(b, x, y, mut c, q) }
     }
+    p.rim = rim
     c.cl.truncate(keep)
     if p.t.b[b].k == .Repl { p.replaced_paint(b, x, y, mut c, cx) }
     p.outline(b, x, y, mut c, cx)
@@ -450,7 +557,9 @@ fn Page.back(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
         return }
     p.back_in(b, x, y, mut c, cx) }
 fn Page.back_in(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
-    if p.t.b[b].mc.len() > 0 && p.cm != b { p.by_column(b, x, y, 0, mut c, cx); return }
+    if p.t.b[b].mc.len() > 0 && p.cm != b { // Lines between columns are under all that these hold.
+        p.paint_segs(b, x, y, mut c, cx)
+        p.by_column(b, x, y, 0, mut c, cx); return }
     if p.t.b[b].inl || p.flex_like(b) { return }
     if p.g[b].disp is .Table | .InlineTable { p.table_back(b, x, y, mut c, cx) }
     let part = p.g[b].disp is .Table | .InlineTable | .RowGroup | .HeadGroup | .FootGroup | .Row
@@ -490,7 +599,12 @@ fn Page.floats_in(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
         if p.t.b[k].k == .Inline { p.floats(k, x, y, mut c, cx); continue }
         let kx = x + p.t.b[k].x + p.t.b[k].rx
         let ky = y + p.t.b[k].y + p.t.b[k].ry
-        if p.g[k].float != 0 { p.atom(k, kx, ky, mut c, cx); continue }
+        if p.g[k].float != 0 { let sl = p.sl
+            // The inline boxes around it move it once it is cut.
+            if sl.on { p.sl = sl.moved(p.t.b[k].rx, p.t.b[k].ry) }
+            p.atom(k, kx, ky, mut c, cx)
+            p.sl = sl
+            continue }
         if is_inline_level(p.g[k].disp) { continue }
         let keep = c.cl.len()
         let q = if p.clips(k) { p.clip_to(k, kx, ky, mut c, cx) } else { cx }
@@ -513,13 +627,14 @@ fn Page.front(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
         return }
     p.front_in(b, x, y, mut c, cx) }
 fn Page.front_in(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
-    if p.t.b[b].mc.len() > 0 && p.cm != b { p.paint_segs(b, x, y, mut c, cx)
-        p.by_column(b, x, y, 2, mut c, cx)
+    if p.t.b[b].mc.len() > 0 && p.cm != b { p.by_column(b, x, y, 2, mut c, cx)
         return }
     if p.t.b[b].inl { if b == p.cm && p.cm_span { return }
         p.lines(b, x, y, NONE, mut c, cx)
         return }
     let flex = p.flex_like(b)
+    if p.t.b[b].mink.len() > 0 && !p.rim { p.math_ink(b, x, y, mut c, cx) }
+    if flex && p.rim { return }
     if flex { p.paint_segs(b, x, y, mut c, cx) }
     let kids: Vec<u64> = p.t.b[b].kids.clone()
     if flex { p.by_order(mut kids) }
@@ -529,14 +644,15 @@ fn Page.front_in(mut p: Page, b: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
         let ky = y + p.t.b[k].y + p.t.b[k].ry
         if flex { p.atom(k, kx, ky, mut c, cx); continue }
         if p.t.b[k].k == .Repl { if !p.in_slice(kx, ky, p.t.b[k].w) { continue }
-            p.replaced_paint(k, kx, ky, mut c, cx); p.outline(k, kx, ky, mut c, cx); continue }
+            if p.rim { p.outline(k, kx, ky, mut c, cx) } else { p.replaced_paint(k, kx, ky, mut c, cx) }
+            continue }
         let keep = c.cl.len()
         let q = if p.clips(k) { p.clip_to(k, kx, ky, mut c, cx) } else { cx }
         if !q.r.empty() { let m = p.t.b[k].mark
-            if m != NONE { p.marker_paint(k, m, kx, ky, mut c, q) }
+            if m != NONE && !p.rim { p.marker_paint(k, m, kx, ky, mut c, q) }
             p.front(k, kx, ky, mut c, q) }
         c.cl.truncate(keep)
-        p.outline(k, kx, ky, mut c, cx)
+        if p.rim { p.outline(k, kx, ky, mut c, cx) }
     }
 }
 
@@ -571,15 +687,17 @@ fn Page.line_rect(p: Page, b: u64, li: u64, ix: f64, iy: f64, iw: f64, ih: f64, 
 fn Page.lines(mut p: Page, b: u64, x: f64, y: f64, only: u64, mut c: Canvas, cx: Cx) {
     let inv = cx.m.inv()
     let vis = inv.box_(cx.r.x0.to_f64(), cx.r.y0.to_f64(), (cx.r.x1 - cx.r.x0).to_f64(), (cx.r.y1 - cx.r.y0).to_f64())
+    let rings: Vec<Ring> = []
+    let outs = p.outs
     for li in 0..p.t.b[b].lines.len() {
         if p.t.b[b].lines[li].hidden { continue }
-        if p.t.b[b].vm == 0 { let ly = y + p.t.b[b].lines[li].y
+        if p.t.b[b].vm == 0 && !outs { let ly = y + p.t.b[b].lines[li].y
             if ly - 200.0 > vis.3 || ly + p.t.b[b].lines[li].h + 200.0 < vis.1 { continue } }
         if p.sl.on { let l = p.line_rect(b, li, 0.0, p.t.b[b].lines[li].y, 0.0, p.t.b[b].lines[li].h, x, y)
             if !p.in_slice(l.0, l.1, l.2) { continue } }
         let sl = p.sl
         p.sl = Slice {}
-        for i in 0..p.t.b[b].lines[li].items.len() {
+        if !p.rim { for i in 0..p.t.b[b].lines[li].items.len() {
             let k = p.t.b[b].lines[li].items[i].b
             let kind = p.t.b[b].lines[li].items[i].k
             if p.inl_layer(k, b, kind == 1) != only { continue }
@@ -588,16 +706,35 @@ fn Page.lines(mut p: Page, b: u64, x: f64, y: f64, only: u64, mut c: Canvas, cx:
                 p.atom(k, x + p.t.b[k].x + p.t.b[k].rx, y + p.t.b[k].y + p.t.b[k].ry, mut c, cx)
                 continue }
             p.text_item(b, li, i, x, y, mut c, cx, .None)
-        }
-        if only == NONE { if p.t.b[b].lines[li].ell is .Some(_) { p.text_item(b, li, NONE, x, y, mut c, cx, .None) } }
-        // Outlines of inline boxes come last.
-        for i in 0..p.t.b[b].lines[li].items.len() { let k = p.t.b[b].lines[li].items[i].b
+        } }
+        if only == NONE && !p.rim { if p.t.b[b].lines[li].ell is .Some(_) { p.text_item(b, li, NONE, x, y, mut c, cx, .None) } }
+        if p.rim { for i in 0..p.t.b[b].lines[li].items.len() { let k = p.t.b[b].lines[li].items[i].b
             if p.t.b[b].lines[li].items[i].k == 1 { let s = p.t.b[k].st
-                if p.x.st[s].out_s != .None && p.inl_layer(k, b, true) == only { let r = p.item_rect(b, li, i, x, y)
-                    p.outline_rect(s, NONE, r.0, r.1, r.2, r.3, mut c, cx) } } }
+                if p.x.st[s].out_s != .None && p.inl_layer(k, b, true) == only { let at = NONE
+                    for z in 0..rings.len() { if rings[z].b == k { at = z } }
+                    if at == NONE { at = rings.len()
+                        rings.push(Ring { b: k }) }
+                    rings[at].r.push(p.item_rect(b, li, i, x, y))
+                    // With what stands higher than the text.
+                    for j in 0..p.t.b[b].lines[li].items.len() { let q = p.t.b[b].lines[li].items[j].b
+                        if p.t.b[b].lines[li].items[j].k == 2 && p.under_box(q, k) { let ax = x + p.t.b[q].x + p.t.b[q].rx
+                            rings[at].r.push((ax, y + p.t.b[q].y + p.t.b[q].ry, p.t.b[q].w, p.t.b[q].h)) } } } } } }
         p.sl = sl
     }
+    // Outlines of inline boxes come last, one around all the lines of each.
+    let sl = p.sl
+    p.sl = Slice {}
+    for q in rings { let v = q.r.clone()
+        if !sl.on { p.float_rects(q.b, x, y, mut v) }
+        p.outline_all(p.t.b[q.b].st, v, mut c, cx) }
+    p.sl = sl
 }
+/// An inline box with an outline, and its rectangles.
+struct Ring { b: u64, r: Vec<(f64, f64, f64, f64)> = [] }
+fn Page.float_rects(p: Page, k: u64, x: f64, y: f64, mut out: Vec<(f64, f64, f64, f64)>) {
+    for q in p.t.b[k].kids { if p.t.b[q].k == .Text { continue }
+        if p.t.b[q].k == .Inline { p.float_rects(q, x, y, mut out); continue }
+        if p.g[q].float != 0 { out.push((x + p.t.b[q].x + p.t.b[q].rx, y + p.t.b[q].y + p.t.b[q].ry, p.t.b[q].w, p.t.b[q].h)) } } }
 fn Page.inline_decor(mut p: Page, b: u64, li: u64, i: u64, x: f64, y: f64, mut c: Canvas, cx: Cx) {
     let k = p.t.b[b].lines[li].items[i].b
     let s = p.t.b[b].lines[li].items[i].st

@@ -113,9 +113,9 @@ fn round_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Path { let p = Path { o
     p.rrect(x, y, w, h, fit_radii([r; 8], w, h), false)
     p }
 /// A filled round rectangle with a line of one pixel along the inside of its edge.
-fn plate(mut c: Canvas, cx: Cx, x: f64, y: f64, w: f64, h: f64, r: f64, fill: Color, edge: Color) {
-    c.fill(round_rect(x + 0.5, y + 0.5, w - 1.0, h - 1.0, r), false, .Solid(fill), cx)
-    c.stroke(round_rect(x + 0.5, y + 0.5, w - 1.0, h - 1.0, r), 1.0, 0, 0, 4.0, [], 0.0, 0.1, .Solid(edge), cx)
+fn plate(mut c: Canvas, cx: Cx, x: f64, y: f64, w: f64, h: f64, r: f64, fill: Color, edge: Color, k: f64) {
+    c.fill(round_rect(x + k / 2.0, y + k / 2.0, w - k, h - k, r), false, .Solid(fill), cx)
+    c.stroke(round_rect(x + k / 2.0, y + k / 2.0, w - k, h - k, r), k, 0, 0, 4.0, [], 0.0, 0.1, .Solid(edge), cx)
 }
 fn Page.accent(p: Page, s: u64, off: bool) -> Color { if off { return grey(0xcb, 1.0) }
     if p.x.st[s].i.accent_auto { Color { r: 0.0, g: 117.0 / 255.0, b: 1.0, a: 1.0 } } else { p.x.st[s].col(p.x.st[s].i.accent) } }
@@ -135,14 +135,15 @@ fn Page.native(mut p: Page, b: u64, x: f64, y: f64, w: f64, h: f64, mut c: Canva
     if w0 <= 1.0 || h0 <= 1.0 { return true }
     let bg = if k == 5 { if off { grey(0xee, 1.0) } else { grey(0xef, 1.0) } } else if off && k != 4 { grey(0xf8, 1.0) } else { grey(0xff, 1.0) }
     let edge = grey(0x76, if off { 0.3 } else { 1.0 })
-    if k == 5 { plate(mut c, cx, x0, y0, w0, h0, 2.0, bg, edge)
+    if k == 5 { plate(mut c, cx, x0, y0, w0, h0, 2.0 * p.x.st[s].i.zoom, bg, edge, p.x.st[s].i.zoom)
         return true }
     // A field has four plain sides that leave out the corners.
-    c.rect(x0 + 1.0, y0 + 1.0, w0 - 2.0, h0 - 2.0, bg, cx)
-    c.rect(x0 + 1.0, y0, w0 - 2.0, 1.0, edge, cx)
-    c.rect(x0 + 1.0, y0 + h0 - 1.0, w0 - 2.0, 1.0, edge, cx)
-    c.rect(x0, y0 + 1.0, 1.0, h0 - 2.0, edge, cx)
-    c.rect(x0 + w0 - 1.0, y0 + 1.0, 1.0, h0 - 2.0, edge, cx)
+    let t = fmax(floor(p.x.st[s].i.zoom), 1.0)
+    c.rect(x0 + t, y0 + t, w0 - 2.0 * t, h0 - 2.0 * t, bg, cx)
+    c.rect(x0 + t, y0, w0 - 2.0 * t, t, edge, cx)
+    c.rect(x0 + t, y0 + h0 - t, w0 - 2.0 * t, t, edge, cx)
+    c.rect(x0, y0 + t, t, h0 - 2.0 * t, edge, cx)
+    c.rect(x0 + w0 - t, y0 + t, t, h0 - 2.0 * t, edge, cx)
     true
 }
 /// Marks drawn over the background: arrows, icons.
@@ -156,11 +157,12 @@ fn Page.control_marks(mut p: Page, b: u64, x: f64, y: f64, w: f64, h: f64, mut c
     match k {
         3 => { let q = Path { ops: [], pts: [] }
             let y0 = sn(y, cx)
-            let ax = if rt { sn(x, cx) + bor[3] + 4.0 } else { sn(x + w, cx) - bor[1] - 12.0 }
-            let ay = y0 + floor((sn(y + h, cx) - y0) / 2.0) - 2.0
+            let z = p.x.st[s].i.zoom
+            let ax = if rt { sn(x, cx) + bor[3] + 4.0 * z } else { sn(x + w, cx) - bor[1] - 12.0 * z }
+            let ay = y0 + floor((sn(y + h, cx) - y0) / 2.0) - 2.0 * z
             q.move_to(ax, ay)
-            q.line_to(ax + 4.0, ay + 4.0)
-            q.line_to(ax + 8.0, ay)
+            q.line_to(ax + 4.0 * z, ay + 4.0 * z)
+            q.line_to(ax + 8.0 * z, ay)
             c.stroke(q, 2.0, 0, 0, 4.0, [], 0.0, 0.1, .Solid(col), cx) }
         2 => { if p.x.st[s].resize_none { return }
             let q = Path { ops: [], pts: [] }
@@ -209,6 +211,7 @@ fn Page.control_flat(mut p: Page, b: u64, x: f64, y: f64, w: f64, h: f64, mut c:
     let y0 = sn(y, cx)
     let w0 = sn(x + w, cx) - x0
     let h0 = sn(y + h, cx) - y0
+    let k = p.x.st[s].i.zoom
     let edge = grey(0x76, if off { 0.3 } else { 1.0 })
     let track = if off { grey(0xfa, 1.0) } else { grey(0xef, 1.0) }
     match p.t.b[b].rk {
@@ -219,16 +222,16 @@ fn Page.control_flat(mut p: Page, b: u64, x: f64, y: f64, w: f64, h: f64, mut c:
             let bg = if off { grey(0xf8, 1.0) } else { grey(0xff, 1.0) }
             let ac = if off { grey(0xd1, 1.0) } else { acc }
             if p.t.b[b].rk == .Check {
-                if !on { plate(mut c, cx, a, e, d, d, 2.0, bg, edge)
+                if !on { plate(mut c, cx, a, e, d, d, 2.0 * k, bg, edge, k)
                     return }
-                c.fill(round_rect(a, e, d, d, 2.0), false, .Solid(ac), cx)
+                c.fill(round_rect(a, e, d, d, 2.0 * k), false, .Solid(ac), cx)
                 let q = Path { ops: [], pts: [] }
                 q.move_to(a + d * 0.2, e + d * 0.5)
                 q.line_to(a + d * 0.4, e + d * 0.7)
                 q.line_to(a + d * 0.8, e + d * 0.2)
                 c.stroke(q, d * 0.16, 0, 0, 4.0, [], 0.0, 0.1, .Solid(if off { grey(0xed, 1.0) } else if is_light(acc) { grey(0, 1.0) } else { grey(0xff, 1.0) }), cx)
                 return }
-            plate(mut c, cx, a, e, d, d, d / 2.0, bg, if on && !off { acc } else { edge })
+            plate(mut c, cx, a, e, d, d, d / 2.0, bg, if on && !off { acc } else { edge }, k)
             if on { let q = Path { ops: [], pts: [] }
                 q.ellipse(a + d / 2.0, e + d / 2.0, d * 0.3, d * 0.3)
                 c.fill(q, false, .Solid(ac), cx) } }
@@ -238,17 +241,26 @@ fn Page.control_flat(mut p: Page, b: u64, x: f64, y: f64, w: f64, h: f64, mut c:
             let v = num_attr(p.d, n, "value", lo + (hi - lo) / 2.0)
             let f = if hi > lo { (fclamp(v, lo, hi) - lo) / (hi - lo) } else { 0.0 }
             if p.x.st[s].i.rtl { f = 1.0 - f }
-            let th = fmin(h0, 8.0)
+            let th = fmin(h0, 8.0 * k)
             let ty = y0 + (h0 - th) / 2.0
             // The track is as wide as the box, borders included, but the thumb stays in the content.
             let z = p.x.st[s].i.wm != 0
             let e0 = if z { p.t.b[b].bor[0] + p.t.b[b].pad[0] } else { p.t.b[b].bor[3] + p.t.b[b].pad[3] }
             let e1 = if z { p.t.b[b].bor[2] + p.t.b[b].pad[2] } else { p.t.b[b].bor[1] + p.t.b[b].pad[1] }
-            let mid = x0 + e0 + 8.0 + (w0 - e0 - e1 - 16.0) * f
+            let mid = x0 + e0 + 8.0 * k + (w0 - e0 - e1 - 16.0 * k) * f
             let bar = round_rect(x0 + 1.0, ty, w0 - 2.0, th, th / 2.0)
-            p.bar(bar, x0 + 1.0, ty, w0 - 2.0, th, if p.x.st[s].i.rtl { mid } else { x0 + 1.0 }, if p.x.st[s].i.rtl { x0 + w0 } else { mid }, track, acc, grey(0x76, if off { 0.3 } else { 0.5 }), mut c, cx)
+            p.bar(bar, x0 + 1.0, ty, w0 - 2.0, th, if p.x.st[s].i.rtl { mid } else { x0 + 1.0 }, if p.x.st[s].i.rtl { x0 + w0 } else { mid }, track, acc, grey(0x76, if off { 0.3 } else { 0.5 }), k, mut c, cx)
             let q = Path { ops: [], pts: [] }
-            q.ellipse(sn(x - x0 + mid - 8.0, cx) + 8.0, sn(y + h / 2.0 - 8.0, cx) + 8.0, 7.5, 7.5)
+            q.ellipse(sn(x - x0 + mid - 8.0 * k, cx) + 8.0 * k, sn(y + h / 2.0 - 8.0 * k, cx) + 8.0 * k, 8.0 * k - 0.5, 8.0 * k - 0.5)
+            // Marks for the choices of its list, under the track.
+            let id = p.d.attr_or(n, "list", "")
+            let l = if id == "" { NONE } else { p.d.id_of(id) }
+            if l != NONE && p.d.is_tag(l, "datalist") && hi > lo { let from = x + e0 + 8.0 * k
+                for o in option_list(p.d, l) { let .Some(v) = parse_num(trim_ws(if p.d.has_attr(o, "value") { p.d.attr_or(o, "value", "") } else { p.d.text_of(o) })) else { continue }
+                    if v < lo || v > hi || p.d.has_attr(o, "disabled") { continue }
+                    let g = (v - lo) / (hi - lo)
+                    if p.x.st[s].i.rtl { g = 1.0 - g }
+                    c.fill(rect_path(round(from + (w - e0 - e1 - 16.0 * k) * g - 1.0), sn(y + h / 2.0, cx) + 7.0 * k, k, 4.0 * k), false, .Solid(if off { grey(0xc5, 1.0) } else { hexc(0x9d968e) }), cx) } }
             c.fill(q, false, .Solid(acc), cx) }
         .Progress => { let th = h0 / 2.0
             let ty = y0 + h0 / 4.0
@@ -256,11 +268,11 @@ fn Page.control_flat(mut p: Page, b: u64, x: f64, y: f64, w: f64, h: f64, mut c:
             let mx = num_attr(p.d, n, "max", 1.0)
             if mx <= 0.0 { mx = 1.0 }
             let rt = p.x.st[s].i.rtl
-            if !p.d.has_attr(n, "value") { p.bar(bar, x0, ty, w0, th, x0, x0, track, acc, grey(0x76, 0.5), mut c, cx)
+            if !p.d.has_attr(n, "value") { p.bar(bar, x0, ty, w0, th, x0, x0, track, acc, grey(0x76, 0.5), k, mut c, cx)
                 c.fill(round_rect(x0, ty, w0 * 0.2, th, th / 2.0), false, .Solid(acc), cx)
                 return }
             let f = fclamp(num_attr(p.d, n, "value", 0.0) / mx, 0.0, 1.0)
-            p.bar(bar, x0, ty, w0, th, if rt { x0 + w0 * (1.0 - f) } else { x0 }, if rt { x0 + w0 } else { x0 + w0 * f }, track, acc, grey(0x76, 0.5), mut c, cx) }
+            p.bar(bar, x0, ty, w0, th, if rt { x0 + w0 * (1.0 - f) } else { x0 }, if rt { x0 + w0 } else { x0 + w0 * f }, track, acc, grey(0x76, 0.5), k, mut c, cx) }
         .Meter => { let ty = sn(y + h / 4.0, cx)
             let th = sn(y + h * 0.75, cx) - ty
             let lo = num_attr(p.d, n, "min", 0.0)
@@ -276,14 +288,14 @@ fn Page.control_flat(mut p: Page, b: u64, x: f64, y: f64, w: f64, h: f64, mut c:
             let f = if hi > lo { (v - lo) / (hi - lo) } else { 0.0 }
             let rd = th / 2.0
             c.fill(round_rect(x0, ty, w0, th, rd), false, .Solid(grey(0xef, 1.0)), cx)
-            if w0 > 2.0 && th > 2.0 { let q = round_rect(x0, ty, w0, th, rd)
-                q.join(round_rect(x0 + 1.0, ty + 1.0, w0 - 2.0, th - 2.0, rd - 1.0))
+            if w0 > 2.0 * k && th > 2.0 * k { let q = round_rect(x0, ty, w0, th, rd)
+                q.join(round_rect(x0 + k, ty + k, w0 - 2.0 * k, th - 2.0 * k, rd - k))
                 c.fill(q, true, .Solid(grey(0x76, 0.3)), cx) }
-            if f > 0.0 && th > 2.0 { let keep = c.cl.len()
-                let cy = c.clip(round_rect(x0 + 1.0, ty + 1.0, w0 - 2.0, th - 2.0, rd - 1.0), false, cx, false)
-                let l = (w - 2.0) * f
-                let q0 = sn(if p.x.st[s].i.rtl { x + w - 1.0 - l } else { x + 1.0 }, cx)
-                c.rect(q0, ty + 1.0, sn(if p.x.st[s].i.rtl { x + w - 1.0 } else { x + 1.0 + l }, cx) - q0, th - 2.0, col, cy)
+            if f > 0.0 && th > 2.0 * k { let keep = c.cl.len()
+                let cy = c.clip(round_rect(x0 + k, ty + k, w0 - 2.0 * k, th - 2.0 * k, rd - k), false, cx, false)
+                let l = (w - 2.0 * k) * f
+                let q0 = sn(if p.x.st[s].i.rtl { x + w - k - l } else { x + k }, cx)
+                c.rect(q0, ty + k, sn(if p.x.st[s].i.rtl { x + w - k } else { x + k + l }, cx) - q0, th - 2.0 * k, col, cy)
                 c.cl.truncate(keep) } }
         .Color => { let v = p.d.attr_or(n, "value", "")
             let col = well(v)
@@ -295,13 +307,13 @@ fn Page.control_flat(mut p: Page, b: u64, x: f64, y: f64, w: f64, h: f64, mut c:
 fn hexc(v: u32) -> Color { Color { r: ((v >> 16) & 255).to_f64() / 255.0, g: ((v >> 8) & 255).to_f64() / 255.0, b: (v & 255).to_f64() / 255.0, a: 1.0 } }
 fn num_attr(d: Dom, n: u64, a: str, def: f64) -> f64 { if parse_num(trim_ws(d.attr_or(n, a, ""))) is .Some(v) { v } else { def } }
 /// A rounded track, coloured from `a` to `z`, with its edge over both.
-fn Page.bar(p: Page, q: Path, x: f64, y: f64, w: f64, h: f64, a: f64, z: f64, track: Color, acc: Color, edge: Color, mut c: Canvas, cx: Cx) {
+fn Page.bar(p: Page, q: Path, x: f64, y: f64, w: f64, h: f64, a: f64, z: f64, track: Color, acc: Color, edge: Color, thick: f64, mut c: Canvas, cx: Cx) {
     c.fill(q, false, .Solid(track), cx)
     if z > a { let keep = c.cl.len()
         let cy = c.clip(q, false, cx, false)
         c.rect(a, y, z - a, h, acc, cy)
         c.cl.truncate(keep) }
-    c.stroke(round_rect(x + 0.5, y + 0.5, w - 1.0, h - 1.0, h / 2.0 - 0.5), 1.0, 0, 0, 4.0, [], 0.0, 0.1, .Solid(edge), cx)
+    c.stroke(round_rect(x + thick / 2.0, y + thick / 2.0, w - thick, h - thick, (h - thick) / 2.0), thick, 0, 0, 4.0, [], 0.0, 0.1, .Solid(edge), cx)
 }
 
 // Sound and video ----------------------------------------------------------------

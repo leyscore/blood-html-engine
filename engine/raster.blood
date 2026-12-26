@@ -365,7 +365,7 @@ fn grad_at(g: GradInk, t: f64) -> [f64; 4] {
     let f = if d > 0.0 { (q - g.at[i]) / d } else { 1.0 }
     let x = g.hard[i].c
     let y = g.hard[i + 1].c
-    if g.sp == 0 && !g.focal || g.sp == 0 { // Premultiplied sRGB, like CSS gradients.
+    if g.sp == 0 { // Premultiplied sRGB, like CSS gradients.
         return [x.r * x.a + (y.r * y.a - x.r * x.a) * f, x.g * x.a + (y.g * y.a - x.g * x.a) * f, x.b * x.a + (y.b * y.a - x.b * x.a) * f, x.a + (y.a - x.a) * f] }
     if g.sp == 255 { // SVG: straight interpolation, then premultiply.
         let k = x.a + (y.a - x.a) * f
