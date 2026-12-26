@@ -73,7 +73,7 @@ fn stages(path: str, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.sy
         let _ = o.paint(1.0, false, true)
         let t5 = std.perf.now_ns()
         o.trade_fonts(mut keep)
-        std.sys.Stdio.write_out("lire ${(t1 - t0) / 1000} µs, mettre en page ${(t2 - t1) / 1000} µs, peindre ${(t3 - t2) / 1000} µs, encore ${(t4 - t3) / 1000} puis ${(t5 - t4) / 1000} µs\n")? } }
+        std.sys.Stdio.write_out("read ${(t1 - t0) / 1000} µs, layout ${(t2 - t1) / 1000} µs, paint ${(t3 - t2) / 1000} µs, again ${(t4 - t3) / 1000} then ${(t5 - t4) / 1000} µs\n")? } }
 
 /// Draws pages by small windows, with and without leaving out what they do not show, and tells which differ.
 fn windows(list: str, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
@@ -127,7 +127,7 @@ fn measure(path: str, times: f64, fonts: Vec<engine.FontEntry>) needs { std.sys.
             a0 = std.perf.heap_allocs() }
     }
     let k = times - 1.0
-    std.sys.Stdio.write_out("première ${(first - t0) / 1000} µs, puis ${((std.perf.now_ns() - first).to_f64() / k / 1000.0)} µs, ${((std.perf.heap_allocs() - a0).to_f64() / k)} réservations, ${((std.perf.heap_bytes() - b0).to_f64() / k / 1024.0)} Ko demandés par page\n")?
+    std.sys.Stdio.write_out("first ${(first - t0) / 1000} µs, then ${((std.perf.now_ns() - first).to_f64() / k / 1000.0)} µs, ${((std.perf.heap_allocs() - a0).to_f64() / k)} allocations, ${((std.perf.heap_bytes() - b0).to_f64() / k / 1024.0)} KB asked for per page\n")?
 }
 
 pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
@@ -138,21 +138,21 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.I
         return }
     let fonts = engine.files.system_fonts()
     let keep = engine.Fonts {}
-    if args[0] == "polices" { for f in fonts { std.sys.Stdio.write_out("${f.src[0]}\t${f.names[0]}\t${f.weight}\t${f.whi}\t${f.stretch}\t${f.italic}\t${f.ix}\n")? }
+    if args[0] == "fonts" { for f in fonts { std.sys.Stdio.write_out("${f.src[0]}\t${f.names[0]}\t${f.weight}\t${f.whi}\t${f.stretch}\t${f.italic}\t${f.ix}\n")? }
         return }
-    if args[0] == "mesure" { return measure(args[1], if args.len() > 2 { engine.parse_num(args[2]) ?? 100.0 } else { 100.0 }, fonts)? }
-    if args[0] == "banc" { return stages(args[1], fonts)? }
-    if args[0] == "fenetres" { return windows(args[1], fonts)? }
-    if args[0] == "retouche" { return retouch(args[1], fonts)? }
-    if args[0] == "essai" { return essay(args[1], (engine.parse_num(args[2]) ?? 20.0).to_u64(), (engine.parse_num(args[3]) ?? 1.0).to_u64(), fonts)? }
-    if args[0] == "essaitexte" { return essay_text(args[1], (engine.parse_num(args[2]) ?? 20.0).to_u64(), (engine.parse_num(args[3]) ?? 1.0).to_u64(), args.len() > 4 && args[4] == "pret", fonts)? }
+    if args[0] == "measure" { return measure(args[1], if args.len() > 2 { engine.parse_num(args[2]) ?? 100.0 } else { 100.0 }, fonts)? }
+    if args[0] == "stages" { return stages(args[1], fonts)? }
+    if args[0] == "windows" { return windows(args[1], fonts)? }
+    if args[0] == "retouch" { return retouch(args[1], fonts)? }
+    if args[0] == "edits" { return essay(args[1], (engine.parse_num(args[2]) ?? 20.0).to_u64(), (engine.parse_num(args[3]) ?? 1.0).to_u64(), fonts)? }
+    if args[0] == "text-edits" { return essay_text(args[1], (engine.parse_num(args[2]) ?? 20.0).to_u64(), (engine.parse_num(args[3]) ?? 1.0).to_u64(), args.len() > 4 && args[4] == "lent", fonts)? }
     if args[0] == "lot" {
         let t = engine.text(read_file(args[1]))
         for line in lines_of(t, '\n') { let c = lines_of(line, '\t')
             if c.len() < 4 { continue }
             let w = if engine.parse_num(c[2]) is .Some(v) { v } else { 800.0 }
             let h = if engine.parse_num(c[3]) is .Some(v) { v } else { 600.0 }
-            // `lot list.tsv prêt`: each page twice with lent fonts and sheets, as the editor does; the second is written.
+            // `lot list.tsv lent`: each page twice with lent fonts and sheets, as the editor does; the second is written.
             if args.len() > 2 { let own = engine.Fonts {}
                 draw(c[0], w, h, fonts, mut own, false, false, true, 1.0)
                 std.sys.Fs.write(c[1], draw(c[0], w, h, fonts, mut own, false, false, true, 1.0)) catch { _ => {} }
@@ -239,16 +239,16 @@ fn essay(path: str, times: u64, seed: u64, fonts: Vec<engine.FontEntry>) needs {
         tb += t2 - t1
         if a.partial_turns() > was { part += 1 }
         let bad = a.differs(b)
-        if bad != "" { std.sys.Stdio.write_out("PLACE $path tour $i nœud $n « $what » : $bad\n")?
+        if bad != "" { std.sys.Stdio.write_out("PLACE $path turn $i node $n '$what': $bad\n")?
             return }
         if a.changed() is .Some(q) { a.repaint(mut s, q, 1.0, 0.0, 0.0, true) } else { s = a.paint(1.0, false, true) }
         let z = b.paint(1.0, false, true)
         let d = s.unlike(z)
         if d != "" { let e = a.paint(1.0, false, true).unlike(z)
-            std.sys.Stdio.write_out("PIXELS $path tour $i nœud $n « $what » : $d ; tout repeint : $e\n")?
+            std.sys.Stdio.write_out("PIXELS $path turn $i node $n '$what': $d, all painted again: $e\n")?
             return }
     }
-    std.sys.Stdio.write_out("ok $path $part/$times en partie, $ta contre $tb ns\n")?
+    std.sys.Stdio.write_out("ok $path $part/$times in part, $ta against $tb ns\n")?
 }
 
 /// Random changes of the text of a page, given whole each time: the page kept open against one opened again.
@@ -298,16 +298,16 @@ fn essay_text(path: str, times: u64, seed: u64, lent: bool, fonts: Vec<engine.Fo
             a.trade_fonts(mut keep) }
         ta += t1 - t0
         let bad = a.differs(b)
-        if bad != "" { std.sys.Stdio.write_out("PLACE $path tour $i à $at « $put » : $bad\n")?
+        if bad != "" { std.sys.Stdio.write_out("PLACE $path turn $i at $at '$put': $bad\n")?
             return }
         if a.changed() is .Some(q) { a.repaint(mut s, q, 1.0, 0.0, 0.0, true) } else { s = a.paint(1.0, false, true) }
         let d = s.unlike(z)
         if d != "" { let e = a.paint(1.0, false, true).unlike(z)
-            std.sys.Stdio.write_out("PIXELS $path tour $i à $at « $put » : $d ; tout repeint : $e\n")?
+            std.sys.Stdio.write_out("PIXELS $path turn $i at $at '$put': $d, all painted again: $e\n")?
             return }
         if lent { a.trade_fonts(mut keep) }
     }
-    std.sys.Stdio.write_out("ok $path $part/$times en partie, $ta contre $tb ns\n")?
+    std.sys.Stdio.write_out("ok $path $part/$times in part, $ta against $tb ns\n")?
 }
 
 /// Times of changing one element, again and again: asked of the page, and through its whole text.
@@ -323,14 +323,14 @@ fn retouch(path: str, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.s
     let t: u32 = 0
     for k in all { if o.words_of(k) is .Some(_) { if t == 0 && k > all[all.len() / 2] { t = k } } else if n == 0 && k > all[all.len() / 2] { n = k } }
     let had = o.attribute(n, "style") ?? ""
-    for what in ["déplacer", "taille", "couleur", "texte", "page entière"] {
+    for what in ["move", "size", "color", "text", "whole page"] {
         let a: u64 = 0
         let b: u64 = 0
         let c: u64 = 0
         let was = o.partial_turns()
         for i in 0..20u32 { let t0 = std.perf.now_ns()
-            match what { "déplacer" => o.set_style(n, "$had;position:relative;left:${i + 1}px"), "taille" => o.set_style(n, "$had;padding-left:${i + 1}px"), "couleur" => o.set_style(n, "$had;background:rgb(${i},9,9)"),
-                "texte" => o.set_text(t, "Mot $i"), _ => { o.set_style(n, "$had;left:${i}px")
+            match what { "move" => o.set_style(n, "$had;position:relative;left:${i + 1}px"), "size" => o.set_style(n, "$had;padding-left:${i + 1}px"), "color" => o.set_style(n, "$had;background:rgb(${i},9,9)"),
+                "text" => o.set_text(t, "Word $i"), _ => { o.set_style(n, "$had;left:${i}px")
                     o.start_over() } }
             settle(mut o)
             let t1 = std.perf.now_ns()
@@ -342,6 +342,6 @@ fn retouch(path: str, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.s
             b += t2 - t1
             c += t3 - t2 }
         let _ = b
-        std.sys.Stdio.write_out("$what : placer ${a / 20000} µs, peindre ${c / 20000} µs, en partie ${o.partial_turns() - umin0(was, o.partial_turns())}\n")? }
+        std.sys.Stdio.write_out("$what: layout ${a / 20000} µs, paint ${c / 20000} µs, in part ${o.partial_turns() - umin0(was, o.partial_turns())}\n")? }
 }
 fn umin0(a: u64, b: u64) -> u64 { if a < b { a } else { b } }

@@ -625,15 +625,15 @@ pub fn Doc.words_of(o: Doc, n: u32) -> Option<str> { if o.p.d.nodes[n.to_u64()].
 pub fn Doc.differs(a: Doc, b: Doc) -> str {
     let out: str = ""
     if a.p.width != b.p.width || a.p.height != b.p.height { out = "page ${a.p.width}x${a.p.height} / ${b.p.width}x${b.p.height}" }
-    if a.p.t.b.len() != b.p.t.b.len() { return "boîtes ${a.p.t.b.len()} / ${b.p.t.b.len()}" }
+    if a.p.t.b.len() != b.p.t.b.len() { return "boxes ${a.p.t.b.len()} / ${b.p.t.b.len()}" }
     for i in 0..a.p.t.b.len() { if a.p.t.b[i].k == .Text || a.p.t.b[i].k == .Inline { continue }
         let q: [f64; 4] = [a.p.t.b[i].x + a.p.t.b[i].rx, a.p.t.b[i].y + a.p.t.b[i].ry, a.p.t.b[i].w, a.p.t.b[i].h]
         let z: [f64; 4] = [b.p.t.b[i].x + b.p.t.b[i].rx, b.p.t.b[i].y + b.p.t.b[i].ry, b.p.t.b[i].w, b.p.t.b[i].h]
-        if q != z || a.p.t.b[i].lines.len() != b.p.t.b[i].lines.len() { out = "$out\nboîte $i (nœud ${a.p.t.b[i].node}) ${q[0]} ${q[1]} ${q[2]} ${q[3]} l${a.p.t.b[i].lines.len()} / ${z[0]} ${z[1]} ${z[2]} ${z[3]} l${b.p.t.b[i].lines.len()}" } }
+        if q != z || a.p.t.b[i].lines.len() != b.p.t.b[i].lines.len() { out = "$out\nbox $i (node ${a.p.t.b[i].node}) ${q[0]} ${q[1]} ${q[2]} ${q[3]} l${a.p.t.b[i].lines.len()} / ${z[0]} ${z[1]} ${z[2]} ${z[3]} l${b.p.t.b[i].lines.len()}" } }
     out }
 /// First pixel that is not the same, and how many.
 pub fn Surf.unlike(a: Surf, b: Surf) -> str {
-    if a.w != b.w || a.h != b.h { return "tailles" }
+    if a.w != b.w || a.h != b.h { return "sizes" }
     let n: u64 = 0
     let far: u8 = 0
     let x: (u64, u64, u64, u64) = (a.w, a.h, 0, 0)
@@ -642,7 +642,7 @@ pub fn Surf.unlike(a: Surf, b: Surf) -> str {
                 let v = b.px[i * 4 + k]
                 far = umax8(far, if u > v { u - v } else { v - u }) }
             x = (umin(x.0, i % a.w), umin(x.1, i / a.w), umax(x.2, i % a.w), umax(x.3, i / a.w)) } }
-    if n == 0 || far < 9 { "" } else { "$n pixels, écart $far, dans ${x.0},${x.1} ${x.2},${x.3}" } }
+    if n == 0 || far < 9 { "" } else { "$n pixels, $far apart at most, in ${x.0},${x.1} ${x.2},${x.3}" } }
 
 /// Makes the page that of another text, at the same address, and keeps all that is the same. `true` when only
 /// attributes and words changed: nodes then keep their numbers.
