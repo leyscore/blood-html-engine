@@ -1,0 +1,8 @@
+/// `engine.shot`: turns pages into images from the command line.
+Package {
+    name: "engine.shot"
+    version: "0.1.0"
+    entry: "engine.shot.main"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [Dep { name: "engine" }, Dep { name: "engine.files", caps: [.Fs, .Env] }, Dep { name: "image", source: .Blood }]
+}

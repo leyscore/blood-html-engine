@@ -1,0 +1,347 @@
+/// `engine shot page.html -o image.png --width 1280 --height 800`, and `engine lot list.tsv` for many.
+/// The only part that reads files: the rest of the engine asks for what it needs.
+namespace engine.shot
+
+struct Host { files: Map<str, Vec<u8>> = Map.new(), fonts: Vec<engine.FontEntry> = [] }
+
+fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(path) catch { _ => [] } }
+
+/// The path behind an address, trying the root of a site when the page belongs to one.
+fn path_of(u: str, root: str) -> str {
+    let s = u.clone()
+    if s.starts_with("file://") { s = engine.text(s[7..]) }
+    if s.starts_with("root:") { s = "$root${engine.text(s[5..])}" }
+    let b: [u8] = s
+    let e = b.len()
+    for i in 0..b.len() { if b[i] == '?' || b[i] == '#' { e = i; break } }
+    engine.text(engine.percent_decode(b[0..e]))
+}
+
+fn draw(path: str, w: f64, h: f64, fonts: Vec<engine.FontEntry>, mut keep: engine.Fonts, full: bool, boxes: bool, lent: bool, scale: f64) -> Vec<u8> needs { std.sys.Fs } {
+    let html = read_file(path)
+    let root: str = ""
+    if path.contains("/wpt/") { let b: [u8] = path
+        for i in 0..b.len() - 5 { if engine.text(b[i..i + 5]) == "/wpt/" { root = engine.text(b[0..i + 4]) } } }
+    let o = engine.Doc.open(html, "", "file://$path", w, h)
+    if lent { o.trade_fonts(mut keep) } else { std.mem.swap(mut o.p.f, mut keep) }
+    if o.p.f.list.len() == 0 { o.p.f.list = fonts.clone() }
+    let sys = fonts.len()
+    let guard: u64 = 0
+    while guard < 200 { guard += 1
+        let v = o.advance()
+        if v.len() == 0 { break }
+        for u in v {
+            let k = if u.starts_with("font:") { engine.text(u[5..]) } else if u.starts_with("img:") { engine.text(u[4..]) } else { u.clone() }
+            let f = path_of(k, root)
+            let data = if f.starts_with("http") { [] } else { read_file(f) }
+            o.provide(u, move data)
+        } }
+    if boxes { let t: str = ""
+        for q in o.all_with("data-kalka-id") { if o.box_of(q.0) is .Some(r) { t.push("${q.1}\t${r.x}\t${r.y}\t${r.w}\t${r.h}\n") } }
+        std.mem.swap(mut o.p.f, mut keep)
+        let b: [u8] = t
+        let v: Vec<u8> = []
+        for x in b { v.push(x) }
+        return v }
+    let s = o.paint(scale, full, true)
+    // engine.Fonts stay loaded for the next page; those of this page go away.
+    if lent { o.trade_fonts(mut keep) } else { std.mem.swap(mut o.p.f, mut keep)
+        keep.list.truncate(sys)
+        keep.forget_web() }
+    let im = image.Image { w: s.w.to_u32(), h: s.h.to_u32(), pixels: move s.px }
+    image.png_encode(im) catch { _ => [] }
+}
+
+/// Times of reading, laying out and painting one page, three times over.
+fn stages(path: str, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let html = read_file(path)
+    let keep = engine.Fonts {}
+    keep.list = fonts.clone()
+    for _ in 0..3u32 { let t0 = std.perf.now_ns()
+        let o = engine.Doc.open(html, "", "file://$path", 1280.0, 800.0)
+        o.trade_fonts(mut keep)
+        let t1 = std.perf.now_ns()
+        for _ in 0..200u32 { let v = o.advance()
+            if v.len() == 0 { break }
+            for u in v { let k = if u.starts_with("font:") { engine.text(u[5..]) } else if u.starts_with("img:") { engine.text(u[4..]) } else { u.clone() }
+                o.provide(u, read_file(path_of(k, ""))) } }
+        let t2 = std.perf.now_ns()
+        let _ = o.paint(1.0, false, true)
+        let t3 = std.perf.now_ns()
+        let _ = o.paint(1.0, false, true)
+        let t4 = std.perf.now_ns()
+        let _ = o.paint(1.0, false, true)
+        let t5 = std.perf.now_ns()
+        o.trade_fonts(mut keep)
+        std.sys.Stdio.write_out("lire ${(t1 - t0) / 1000} µs, mettre en page ${(t2 - t1) / 1000} µs, peindre ${(t3 - t2) / 1000} µs, encore ${(t4 - t3) / 1000} puis ${(t5 - t4) / 1000} µs\n")? } }
+
+/// Draws pages by small windows, with and without leaving out what they do not show, and tells which differ.
+fn windows(list: str, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let keep = engine.Fonts {}
+    keep.list = fonts.clone()
+    for line in lines_of(engine.text(read_file(list)), '\n') { if line == "" { continue }
+        let o = engine.Doc.open(read_file(line), "", "file://$line", 800.0, 600.0)
+        o.trade_fonts(mut keep)
+        for _ in 0..200u32 { let v = o.advance()
+            if v.len() == 0 { break }
+            for u in v { let k = if u.starts_with("font:") { engine.text(u[5..]) } else if u.starts_with("img:") { engine.text(u[4..]) } else { u.clone() }
+                o.provide(u, read_file(path_of(k, ""))) } }
+        let bad: u32 = 0
+        for i in 0..24u32 { let x = (i % 6).to_f64() * 133.0
+            let y = (i / 6).to_f64() * 150.0
+            o.leave_out_from(1000000000)
+            let a = o.paint_rect(1.0, x, y, 40.0, 40.0, true)
+            o.leave_out_from(0)
+            let b = o.paint_rect(1.0, x, y, 40.0, 40.0, true)
+            if a.px != b.px { bad += 1 } }
+        o.trade_fonts(mut keep)
+        if bad > 0 { std.sys.Stdio.write_out("$bad\t$line\n")? } }
+}
+
+/// Opens and lays out the same page many times, keeping them all, as an editor full of artboards does.
+fn measure(path: str, times: f64, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let html = read_file(path)
+    let keep = engine.Fonts {}
+    keep.list = fonts.clone()
+    let pages: Vec<engine.Doc> = []
+    let t0 = std.perf.now_ns()
+    let b0 = std.perf.heap_bytes()
+    let a0 = std.perf.heap_allocs()
+    let first: u64 = 0
+    let n: f64 = 0.0
+    let src = engine.text(html)
+    while n < times {
+        // `@@` makes the words of each page its own.
+        let page = src.replace("@@", "$n")
+        let o = engine.Doc.open(page, "", "file://$path", 1440.0, 900.0)
+        o.trade_fonts(mut keep)
+        for _ in 0..200u32 { let v = o.advance()
+            if v.len() == 0 { break }
+            for u in v { let k = if u.starts_with("font:") { engine.text(u[5..]) } else { u.clone() }
+                o.provide(u, read_file(path_of(k, ""))) } }
+        o.trade_fonts(mut keep)
+        pages.push(move o)
+        n += 1.0
+        if n == 1.0 { first = std.perf.now_ns()
+            b0 = std.perf.heap_bytes()
+            a0 = std.perf.heap_allocs() }
+    }
+    let k = times - 1.0
+    std.sys.Stdio.write_out("première ${(first - t0) / 1000} µs, puis ${((std.perf.now_ns() - first).to_f64() / k / 1000.0)} µs, ${((std.perf.heap_allocs() - a0).to_f64() / k)} réservations, ${((std.perf.heap_bytes() - b0).to_f64() / k / 1024.0)} Ko demandés par page\n")?
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let args: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) { args.push(a.clone()); i += 1 }
+    if args.len() < 2 { std.sys.Stdio.write_out("engine shot page.html -o image.png --width W --height H [--full] [--boxes]\nengine lot list.tsv\n")?
+        return }
+    let fonts = engine.files.system_fonts()
+    let keep = engine.Fonts {}
+    if args[0] == "polices" { for f in fonts { std.sys.Stdio.write_out("${f.src[0]}\t${f.names[0]}\t${f.weight}\t${f.whi}\t${f.stretch}\t${f.italic}\t${f.ix}\n")? }
+        return }
+    if args[0] == "mesure" { return measure(args[1], if args.len() > 2 { engine.parse_num(args[2]) ?? 100.0 } else { 100.0 }, fonts)? }
+    if args[0] == "banc" { return stages(args[1], fonts)? }
+    if args[0] == "fenetres" { return windows(args[1], fonts)? }
+    if args[0] == "retouche" { return retouch(args[1], fonts)? }
+    if args[0] == "essai" { return essay(args[1], (engine.parse_num(args[2]) ?? 20.0).to_u64(), (engine.parse_num(args[3]) ?? 1.0).to_u64(), fonts)? }
+    if args[0] == "essaitexte" { return essay_text(args[1], (engine.parse_num(args[2]) ?? 20.0).to_u64(), (engine.parse_num(args[3]) ?? 1.0).to_u64(), args.len() > 4 && args[4] == "pret", fonts)? }
+    if args[0] == "lot" {
+        let t = engine.text(read_file(args[1]))
+        for line in lines_of(t, '\n') { let c = lines_of(line, '\t')
+            if c.len() < 4 { continue }
+            let w = if engine.parse_num(c[2]) is .Some(v) { v } else { 800.0 }
+            let h = if engine.parse_num(c[3]) is .Some(v) { v } else { 600.0 }
+            // `lot list.tsv prêt`: each page twice with lent fonts and sheets, as the editor does; the second is written.
+            if args.len() > 2 { let own = engine.Fonts {}
+                draw(c[0], w, h, fonts, mut own, false, false, true, 1.0)
+                std.sys.Fs.write(c[1], draw(c[0], w, h, fonts, mut own, false, false, true, 1.0)) catch { _ => {} }
+                continue }
+            let png = draw(c[0], w, h, fonts, mut keep, false, false, false, 1.0)
+            std.sys.Fs.write(c[1], png) catch { _ => {} } }
+        return
+    }
+    let out: str = "out.png"
+    let w: f64 = 1280.0
+    let h: f64 = 800.0
+    let full = false
+    let boxes = false
+    let scale: f64 = 1.0
+    let k: u64 = 2
+    while k < args.len() { let v = if k + 1 < args.len() { args[k + 1].clone() } else { "" }
+        match args[k] { "-o" => { out = v; k += 1 }
+            "--width" => { if engine.parse_num(v) is .Some(n) { w = n }
+                k += 1 }
+            "--height" => { if engine.parse_num(v) is .Some(n) { h = n }
+                k += 1 }
+            "--scale" => { if engine.parse_num(v) is .Some(n) { scale = n }
+                k += 1 }
+            "--full" => full = true, "--boxes" => boxes = true, _ => {} }
+        k += 1 }
+    let png = draw(args[1], w, h, fonts, mut keep, full, boxes, false, scale)
+    std.sys.Fs.write(out, png)?
+}
+fn lines_of(s: str, sep: u8) -> Vec<str> { let v: Vec<str> = []
+    let b: [u8] = s
+    let a: u64 = 0
+    for i in 0..b.len() + 1 { if i == b.len() || b[i] == sep { if i > a { v.push(engine.text(b[a..i])) }
+            a = i + 1 } }
+    v }
+
+/// Lays a page out, with the files it asks for.
+fn settle(mut o: engine.Doc) needs { std.sys.Fs } {
+    for _ in 0..200u32 { let v = o.advance()
+        if v.len() == 0 { break }
+        for u in v { let k = if u.starts_with("font:") { engine.text(u[5..]) } else if u.starts_with("img:") { engine.text(u[4..]) } else { u.clone() }
+            let f = path_of(k, "")
+            o.provide(u, if f.starts_with("http") { [] } else { read_file(f) }) } }
+}
+const TRIES: [str; 34] = ["left:7px", "top:-5px", "left:20px;top:9px", "width:120px", "height:44px", "background:#fa3", "color:#c03", "font-size:19px", "padding:6px", "margin:4px 9px", "opacity:.5", "transform:translate(8px,3px)", "transform:rotate(9deg)", "border:2px solid #08f", "border-radius:9px", "box-shadow:0 4px 12px #0008", "display:flex", "display:none", "display:block", "flex:1", "gap:11px", "position:absolute", "position:relative", "font-weight:700", "letter-spacing:1px", "line-height:2", "text-align:center", "align-items:center", "overflow:hidden", "float:left", "filter:blur(2px)", "z-index:3", "--x:3px", "width:50%"]
+/// Changes a page at random, twice: in part, and all over again. Says where the two differ.
+fn essay(path: str, times: u64, seed: u64, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let html = read_file(path)
+    let a = engine.Doc.open(html, "", "file://$path", 800.0, 600.0)
+    let b = engine.Doc.open(html, "", "file://$path", 800.0, 600.0)
+    a.system_fonts(fonts.clone())
+    b.system_fonts(fonts.clone())
+    settle(mut a)
+    settle(mut b)
+    let _ = a.changed()
+    let s = a.paint(1.0, false, true)
+    let all = a.all_nodes()
+    if all.len() == 0 { return }
+    let r = (seed * 2654435761 + 12345) % 2147483648
+    let part: u64 = 0
+    let ta: u64 = 0
+    let tb: u64 = 0
+    for i in 0..times {
+        let was = a.partial_turns()
+        r = (r * 1103515245 + 12345) % 2147483648
+        let n = all[(r / 64) % all.len()]
+        r = (r * 1103515245 + 12345) % 2147483648
+        let what: str = ""
+        if a.words_of(n) is .Some(t) { what = "${t}x y${i}"
+            if (r / 512) % 2 == 0 { what = "A${i}" }
+            a.set_text(n, what)
+            b.set_text(n, what) }
+        else { let had = a.attribute(n, "style") ?? ""
+            what = if (r / 4096) % 5 == 0 { "" } else { "$had;${TRIES[(r / 64) % 34]}" }
+            a.set_style(n, what)
+            b.set_style(n, what) }
+        if times > 9000 { std.sys.Stdio.write_out("$i $n $what\n")? }
+        b.start_over()
+        let t0 = std.perf.now_ns()
+        settle(mut a)
+        let t1 = std.perf.now_ns()
+        settle(mut b)
+        let t2 = std.perf.now_ns()
+        ta += t1 - t0
+        tb += t2 - t1
+        if a.partial_turns() > was { part += 1 }
+        let bad = a.differs(b)
+        if bad != "" { std.sys.Stdio.write_out("PLACE $path tour $i nœud $n « $what » : $bad\n")?
+            return }
+        if a.changed() is .Some(q) { a.repaint(mut s, q, 1.0, 0.0, 0.0, true) } else { s = a.paint(1.0, false, true) }
+        let z = b.paint(1.0, false, true)
+        let d = s.unlike(z)
+        if d != "" { let e = a.paint(1.0, false, true).unlike(z)
+            std.sys.Stdio.write_out("PIXELS $path tour $i nœud $n « $what » : $d ; tout repeint : $e\n")?
+            return }
+    }
+    std.sys.Stdio.write_out("ok $path $part/$times en partie, $ta contre $tb ns\n")?
+}
+
+/// Random changes of the text of a page, given whole each time: the page kept open against one opened again.
+fn essay_text(path: str, times: u64, seed: u64, lent: bool, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let html = read_file(path)
+    let a = engine.Doc.open(html, "", "file://$path", 800.0, 600.0)
+    let keep = engine.fonts_of(fonts.clone())
+    if lent { a.trade_fonts(mut keep) } else { a.system_fonts(fonts.clone()) }
+    settle(mut a)
+    let _ = a.changed()
+    let s = a.paint(1.0, false, true)
+    if lent { a.trade_fonts(mut keep) }
+    let r = (seed * 2654435761 + 12345) % 2147483648
+    let part: u64 = 0
+    let ta: u64 = 0
+    let tb: u64 = 0
+    for i in 0..times {
+        r = (r * 1103515245 + 12345) % 2147483648
+        let kind = (r / 1024) % 12
+        r = (r * 1103515245 + 12345) % 2147483648
+        let key = if kind == 0 { "</div>" } else if kind == 1 { "</style>" } else if kind < 5 { "</" } else { "style=\"" }
+        let put = if kind == 0 { "<p>p$i</p>" } else if kind == 1 { "p{color:rgb($i,9,9)}" } else if kind < 5 { "x$i " } else { "${TRIES[(r / 64) % 34]};" }
+        r = (r * 1103515245 + 12345) % 2147483648
+        let spots: Vec<u64> = []
+        let k = std.bytes.of_str(key)
+        for j in 0..html.len() { if html[j] == k[0] && j + k.len() <= html.len() && html[j..j + k.len()] == k { spots.push(j) } }
+        if spots.len() == 0 { continue }
+        let at = spots[(r / 64) % spots.len()]
+        if key.starts_with("style") { at += k.len() }
+        let next: Vec<u8> = []
+        for c in html[0..at] { next.push(c) }
+        for c in std.bytes.of_str(put) { next.push(c) }
+        for c in html[at..html.len()] { next.push(c) }
+        html = move next
+        let t0 = std.perf.now_ns()
+        if a.become(html) { part += 1 }
+        if lent { a.trade_fonts(mut keep) }
+        settle(mut a)
+        if lent { a.trade_fonts(mut keep) }
+        let t1 = std.perf.now_ns()
+        let b = engine.Doc.open(html, "", "file://$path", 800.0, 600.0)
+        if lent { b.trade_fonts(mut keep) } else { b.system_fonts(fonts.clone()) }
+        settle(mut b)
+        tb += std.perf.now_ns() - t1
+        let z = b.paint(1.0, false, true)
+        if lent { b.trade_fonts(mut keep)
+            a.trade_fonts(mut keep) }
+        ta += t1 - t0
+        let bad = a.differs(b)
+        if bad != "" { std.sys.Stdio.write_out("PLACE $path tour $i à $at « $put » : $bad\n")?
+            return }
+        if a.changed() is .Some(q) { a.repaint(mut s, q, 1.0, 0.0, 0.0, true) } else { s = a.paint(1.0, false, true) }
+        let d = s.unlike(z)
+        if d != "" { let e = a.paint(1.0, false, true).unlike(z)
+            std.sys.Stdio.write_out("PIXELS $path tour $i à $at « $put » : $d ; tout repeint : $e\n")?
+            return }
+        if lent { a.trade_fonts(mut keep) }
+    }
+    std.sys.Stdio.write_out("ok $path $part/$times en partie, $ta contre $tb ns\n")?
+}
+
+/// Times of changing one element, again and again: asked of the page, and through its whole text.
+fn retouch(path: str, fonts: Vec<engine.FontEntry>) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let html = read_file(path)
+    let o = engine.Doc.open(html, "", "file://$path", 1280.0, 800.0)
+    o.system_fonts(fonts.clone())
+    settle(mut o)
+    let _ = o.changed()
+    let s = o.paint(1.0, false, true)
+    let all = o.all_nodes()
+    let n: u32 = 0
+    let t: u32 = 0
+    for k in all { if o.words_of(k) is .Some(_) { if t == 0 && k > all[all.len() / 2] { t = k } } else if n == 0 && k > all[all.len() / 2] { n = k } }
+    let had = o.attribute(n, "style") ?? ""
+    for what in ["déplacer", "taille", "couleur", "texte", "page entière"] {
+        let a: u64 = 0
+        let b: u64 = 0
+        let c: u64 = 0
+        let was = o.partial_turns()
+        for i in 0..20u32 { let t0 = std.perf.now_ns()
+            match what { "déplacer" => o.set_style(n, "$had;position:relative;left:${i + 1}px"), "taille" => o.set_style(n, "$had;padding-left:${i + 1}px"), "couleur" => o.set_style(n, "$had;background:rgb(${i},9,9)"),
+                "texte" => o.set_text(t, "Mot $i"), _ => { o.set_style(n, "$had;left:${i}px")
+                    o.start_over() } }
+            settle(mut o)
+            let t1 = std.perf.now_ns()
+            let r = o.changed()
+            let t2 = std.perf.now_ns()
+            if r is .Some(q) { o.repaint(mut s, q, 1.0, 0.0, 0.0, true) } else { s = o.paint(1.0, false, true) }
+            let t3 = std.perf.now_ns()
+            a += t1 - t0
+            b += t2 - t1
+            c += t3 - t2 }
+        let _ = b
+        std.sys.Stdio.write_out("$what : placer ${a / 20000} µs, peindre ${c / 20000} µs, en partie ${o.partial_turns() - umin0(was, o.partial_turns())}\n")? }
+}
+fn umin0(a: u64, b: u64) -> u64 { if a < b { a } else { b } }

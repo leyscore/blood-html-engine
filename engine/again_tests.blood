@@ -1,0 +1,41 @@
+/// A page changed in part is the same as one opened anew.
+namespace engine
+
+test "a page given again keeps its nodes and says which part changed" {
+    let head = "<style>p{margin:0;height:20px}</style><body style='margin:0'>"
+    let o = Doc.open("$head<p id=a style='width:50px;background:red'></p><p id=b style='width:60px;background:blue'></p>", "", "", 200.0, 100.0)
+    let _ = o.advance()
+    let _ = o.changed()
+    let s = o.paint(1.0, false, true)
+    let html = "$head<p id=a style='width:50px;background:red'></p><p id=b style='width:80px;background:blue'></p>"
+    assert(o.become(html))
+    assert(o.advance().len() == 0)
+    assert(o.partial_turns() == 1)
+    if o.changed() is .Some(r) { assert(r.y >= 18.0 && r.y <= 20.0 && r.w >= 80.0 && r.w <= 84.0)
+        o.repaint(mut s, r, 1.0, 0.0, 0.0, true) } else { assert(false) }
+    let z = Doc.open(html, "", "", 200.0, 100.0)
+    let _ = z.advance()
+    assert(o.differs(z) == "")
+    assert(s.px == z.paint(1.0, false, true).px)
+    // Nothing changed: nothing to draw.
+    assert(o.become(html))
+    let _ = o.advance()
+    if o.changed() is .Some(r) { assert(r.w == 0.0) } else { assert(false) }
+    // One more element: the whole page, and still the right one.
+    assert(!o.become("$html<p id=c>c</p>"))
+    let _ = o.advance()
+    assert(o.find("id", "c") is .Some(_))
+    assert(o.changed() is .None)
+}
+
+test "changes above and below keep the page right" {
+    let o = Doc.open("<body style='margin:0'><div id=a style='display:flex;gap:4px'><i style='width:10px;height:10px'></i><i style='width:10px;height:10px'></i></div><p id=t>one two</p>", "", "", 200.0, 100.0)
+    let _ = o.advance()
+    let z = Doc.open("<body style='margin:0'><div id=a style='display:flex;gap:9px;padding:3px'><i style='width:10px;height:10px'></i><i style='width:10px;height:10px'></i></div><p id=t>one two</p>", "", "", 200.0, 100.0)
+    let _ = z.advance()
+    let a = o.find("id", "a") ?? 0
+    o.set_style(a, "display:flex;gap:9px;padding:3px")
+    let _ = o.advance()
+    assert(o.partial_turns() == 1)
+    assert(o.differs(z) == "")
+}
