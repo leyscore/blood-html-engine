@@ -45,6 +45,8 @@ pub struct Fonts {
     /// How many times the instances were numbered anew.
     age: u64 = 0
     want: Vec<str> = []
+    /// Asks for the fonts of a sign one at a time, in order, and not for all that may have it.
+    step: bool = false
     /// Loaded sources by address, with their face (NONE when they failed).
     got: Map<str, u64> = Map.new()
     pick: Map<u64, Vec<u64>> = Map.new()
@@ -355,8 +357,9 @@ fn Fonts.fallback(mut f: Fonts, u: u32, i: Inh, emoji: bool) -> u64 {
                 break } } }
     if plain { j.weight = 400.0
         j.italic = 0 }
-    if r == NONE { for n in split_bar(match f.system() { 1 => FALLBACK_WINDOWS, 2 => FALLBACK_MAC, _ => FALLBACK }) { if r == NONE { for x in f.family(n, j) { if r == NONE && f.covers(x, u) { r = x } } } } }
+    if r == NONE { for n in split_bar(match f.system() { 1 => FALLBACK_WINDOWS, 2 => FALLBACK_MAC, _ => FALLBACK }) { if r == NONE && !(f.step && f.want.len() > w0) { for x in f.family(n, j) { if r == NONE && f.covers(x, u) { r = x } } } } }
     if plain && r != NONE { r = f.instance(f.inst[r].entry, i) }
+    if f.step && f.want.len() > w0 { return r }
     if r == NONE && !emoji { for x in f.family("noto color emoji", j) { if f.covers(x, u) { r = x } } }
     if f.want.len() == w0 { f.fall.insert(key, r) }
     r

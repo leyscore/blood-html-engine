@@ -523,6 +523,7 @@ fn Doc.patch(mut o: Doc, mut s: Surf, part: Rect, scale: f64, x: f64, y: f64, wh
 /// time gives back the moment that stands for all: the end of those that end, the start of the others.
 pub fn Doc.set_time(mut o: Doc, seconds: f64) {
     if o.p.x.time == seconds { return }
+    o.stage = 0
     let begins = o.p.x.time < 0.0 || seconds < 0.0
     o.p.x.time = seconds
     if o.todo.all { return }
@@ -592,6 +593,7 @@ pub fn Doc.become(mut o: Doc, html: [u8]) -> bool {
                 break } } }
     if !same { let was = sheets_said(o.p.d)
         std.mem.swap(mut o.p.d, mut new.p.d)
+        o.stage = 0
         if sheets_said(o.p.d) != was { o.loaded = false }
         o.uses = []
         o.p.frames = []

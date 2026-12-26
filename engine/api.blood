@@ -113,6 +113,7 @@ pub fn Doc.resize(mut o: Doc, w: f64, h: f64) { if w != o.p.vw || h != o.p.vh { 
 
 /// Sheets are read again only when a change concerns them.
 fn Doc.touch(mut o: Doc, n: u64) {
+    o.stage = 0
     if o.p.d.nodes[n].kind == .Element || o.p.d.nodes[n].kind == .Text { let q = n
         while q != NONE { if o.p.d.nodes[q].kind == .Element && o.p.d.nodes[q].tag is "style" | "link" { o.loaded = false }
             q = o.p.d.nodes[q].parent }

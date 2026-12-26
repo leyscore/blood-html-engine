@@ -13,6 +13,11 @@ pub struct Doc {
     /// Extra sheet given apart from the page.
     css: str = ""
     loaded: bool = false
+    /// How far a first layout is: 1 styles are known, 2 boxes too. `styled`: how many styles there were before the boxes.
+    stage: u8 = 0
+    styled: u64 = 0
+    /// How many times fonts for rare signs were asked for one by one.
+    tries: u64 = 0
     webset: bool = false
     /// Which shared sheets the page uses, and whether they are with the fonts now.
     key: str = ""
@@ -71,7 +76,7 @@ pub fn Doc.advance(mut o: Doc) -> Vec<str> {
             return o.p.font_wants() } }
     o.todo.all = true
     o.todo.whole = true
-    if !o.loaded {
+    if !o.loaded { o.stage = 0
         // Fonts of a page read again. A page in a frame uses those of the one around, which is laid out already.
         let kept = o.depth > 0 && o.webset
         if !o.shares && !kept { o.p.f.list.retain { e => !e.web || !o.webset }
@@ -93,16 +98,28 @@ pub fn Doc.advance(mut o: Doc) -> Vec<str> {
     o.need_sheets()
     o.p.f.want = []
     let round: u64 = 0
-    o.p.x.csize = []
-    o.p.x.sstate = []
-    o.expand_uses()
+    if o.stage == 0 { o.p.x.csize = []
+        o.p.x.sstate = []
+        o.tries = 0
+        o.expand_uses() }
     while round < 4 {
         round += 1
-        o.p.x.run(mut o.p.f, o.p.d)
-        if o.p.f.want.len() > 0 { return o.p.font_wants() }
-        o.p.t = build_tree(o.p.d, mut o.p.x, mut o.p.f)
-        for u in o.p.pic_wants() { want.push(u.clone()) }
+        // What was done before the page waited for a file is kept.
+        if o.stage == 0 { o.p.x.run(mut o.p.f, o.p.d)
+            if o.p.f.want.len() > 0 { return o.p.font_wants() }
+            o.styled = o.p.x.st.len()
+            o.stage = 1 }
+        if o.stage == 1 { while o.p.x.st.len() > o.styled { let _ = o.p.x.st.try_pop() }
+            o.p.t = build_tree(o.p.d, mut o.p.x, mut o.p.f)
+            for u in o.p.pic_wants() { want.push(u.clone()) }
+            if want.len() == 0 && o.p.f.want.len() == 0 { o.stage = 2 } }
+        o.p.f.step = o.tries < 4
+        o.tries += 1
+        o.p.ask_rare()
+        o.p.f.step = false
+        if o.p.f.want.len() > 0 { for u in o.p.font_wants() { want.push(u.clone()) } }
         if want.len() > 0 { return want }
+        o.stage = 0
         o.p.layout()
         if o.p.f.want.len() > 0 { return o.p.font_wants() }
         let again = false
@@ -134,6 +151,26 @@ fn Doc.read_sheets(mut o: Doc, mut want: Vec<str>) {
     if want.len() > 0 { return }
     o.p.x.sheets.base = o.p.base.clone()
     o.p.x.index()
+}
+/// Asks for the fonts of the signs that the page's own fonts lack, before any layout needs them.
+fn Page.ask_rare(mut p: Page) {
+    let seen: Map<u64, bool> = Map.new()
+    let sums: Vec<u64> = Vec.filled<u64>(p.x.st.len(), 0)
+    for b in 0..p.t.b.len() { if p.t.b[b].k != .Text { continue }
+        let plain = true
+        let raw: [u8] = p.t.b[b].text
+        for c in raw { if c >= 128 { plain = false; break } }
+        if plain { continue }
+        let s = p.t.b[b].st
+        if sums[s] == 0 { sums[s] = font_sum(p.x.st[s].i).a | 1 }
+        let new: Vec<u32> = []
+        for u in scalars(p.t.b[b].text) { if u < 128 { continue }
+            let key = sums[s] ^ (u.to_u64() << 40)
+            if seen.get_cloned(key) is .Some(_) { continue }
+            seen.insert(key, true)
+            new.push(u) }
+        if new.len() > 0 { let i = p.x.st[s].i.clone()
+            let _ = p.f.shape(i, new, false) } }
 }
 fn Page.font_wants(p: Page) -> Vec<str> { let v: Vec<str> = []
     for u in p.f.want { v.push("font:$u") }
