@@ -209,3 +209,12 @@ test "a sheet says where perspective puts a box, as Chromium does" {
     assert sheet_has(o, "r", [(167.72, 144.61), (241.17, 129.26), (239.91, 180.19), (164.51, 202.50)])
     assert sheet_has(o, "s", [(625.92, 346.83), (699.69, 355.28), (715.55, 448.30), (640.40, 448.14)])
 }
+
+test "a sheet in a scope only touches what its root holds" {
+    let html = "<style>p{margin:0;width:60px;height:3px}@scope ([data-kalka-web=\"a\"]) to (.hole) {:scope{width:300px} p{width:11px} .hole{height:9px} > .x{width:12px}}@scope (.near) {p{width:22px}}</style><div id=o><p id=z></p><div id=r data-kalka-web=a><p id=p></p><p id=x class=x></p><div class=near><p id=n></p></div><div class=hole><p id=h></p></div></div></div>"
+    let o = Doc.open(html, "", "", 400.0, 200.0)
+    let _ = o.advance()
+    let want: [(str, f64); 6] = [("z", 60.0), ("r", 300.0), ("p", 11.0), ("x", 12.0), ("n", 22.0), ("h", 60.0)]
+    for w in want { let n = o.find("id", w.0) ?? 0
+        if o.box_of(n) is .Some(r) { assert(fabs(r.w - w.1) < 0.01) } else { assert(false) } }
+}

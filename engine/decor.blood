@@ -798,6 +798,22 @@ fn Page.stops_of(p: Page, s: u64, g: Gradient, len: f64) -> (Vec<Stop>, Vec<f64>
         let k = (j - i + 1).to_f64()
         for q in i..j { at[q] = a + (at[j] - a) * (q - i + 1).to_f64() / k }
         i = j }
+    // A channel left out takes that of each neighbour on its side.
+    if v.any({ q => q.c.none != 0 }) && n > 1 {
+        let tv: Vec<Stop> = []
+        let ta: Vec<f64> = []
+        for i in 0..n {
+            if v[i].hint || v[i].c.none == 0 { tv.push(v[i]); ta.push(at[i]); continue }
+            for k in 0..2 {
+                let j = i
+                if k == 0 { while j > 0 { j -= 1; if !v[j].hint { break } } } else { while j + 1 < n { j += 1; if !v[j].hint { break } } }
+                if j == i { continue }
+                let q = v[i]
+                q.c = q.c.fill_from(v[j].c, g.space)
+                tv.push(q); ta.push(at[i]) } }
+        v = move tv
+        at = move ta
+        n = v.len() }
     // Hints become a few stops along a curve.
     let any = false
     for q in v { if q.hint { any = true } }

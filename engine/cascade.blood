@@ -110,7 +110,7 @@ pub fn Styler.index(mut x: Styler) {
 }
 
 /// A declaration that applies to an element, with its place in the order.
-@derive(Copy) struct Hit { seen: bool = false, key: u64, layer: u64, spec: u64, rule: u64, origin: u8 }
+@derive(Copy) struct Hit { seen: bool = false, far: u64 = NONE, key: u64, layer: u64, spec: u64, rule: u64, origin: u8 }
 
 fn shadow_host_of(d: Dom, n: u64) -> u64 {
     let p = n
@@ -271,6 +271,8 @@ fn Styler.collect(mut x: Styler, st: [Style], d: Dom, n: u64) -> Vec<(str, Vec<H
     let home = if x.trees { shadow_host_of(d, n) } else { NONE }
     let own_shadow = d.nodes[n].shadow != NONE
     let out: Vec<(str, Vec<Hit>)> = [("", [])]
+    // Roots of the scopes this element is in, found once for each `@scope`.
+    let roots: Vec<(u64, Vec<(u64, u64)>)> = []
     for r in refs {
         let ru = r.rule
         let host = x.sheets.rules[ru].host
@@ -281,8 +283,14 @@ fn Styler.collect(mut x: Styler, st: [Style], d: Dom, n: u64) -> Vec<(str, Vec<H
         if org != 0 && !part && host != home && !(own_shadow && host == n) && !(host != NONE && d.nodes[n].parent == host) { continue }
         if org != 0 && !part && host == n && !own_shadow { continue }
         if org == 0 { if (host == SVG_HOST) != (d.nodes[n].ns == .Svg) || host == MATH_HOST && d.nodes[n].ns != .Math { continue } }
-        let cx = MatchCx { scope: NONE, host: if org == 0 { NONE } else { host } }
-        if !matches(d, n, x.sheets.rules[ru].sels[r.sel], cx) { continue }
+        let cx = MatchCx { host: if org == 0 { NONE } else { host } }
+        let sc = x.sheets.rules[ru].scope
+        let far = NONE
+        if sc == NONE { if !matches(d, n, x.sheets.rules[ru].sels[r.sel], cx) { continue } } else {
+            if !roots.any({ q => q.0 == sc }) { roots.push((sc, x.sheets.roots_of(d, n, sc, cx.host))) }
+            for q in roots { if q.0 == sc { for z in q.1 { cx.root = z.0
+                        if far == NONE && matches(d, n, x.sheets.rules[ru].sels[r.sel], cx) { far = z.1 } } } }
+            if far == NONE { continue } }
         let ct = x.sheets.rules[ru].cont
         if ct != NONE { if !x.cont_ok(st, d, n, ct) { continue } }
         let sp = x.sheets.rules[ru].sels[r.sel].spec
@@ -293,19 +301,50 @@ fn Styler.collect(mut x: Styler, st: [Style], d: Dom, n: u64) -> Vec<(str, Vec<H
         // Inner trees lose to outer ones for normal declarations.
         let tree = if org == 0 { 0 } else { 100 - umin(depth_of_host(d, host), 90) }
         let dup = false
-        for h in out[at].1 { if h.rule == ru && h.spec >= sp { dup = true } }
+        for h in out[at].1 { if h.rule == ru && (h.spec > sp || h.spec == sp && h.far <= far) { dup = true } }
         if dup { continue }
-        out[at].1.push(Hit { key: tree, layer: x.sheets.layers[x.sheets.rules[ru].layer].rank, spec: sp, rule: ru, origin: org, seen: asks_visited(x.sheets.rules[ru].sels[r.sel]) })
+        out[at].1.push(Hit { key: tree, layer: x.sheets.layers[x.sheets.rules[ru].layer].rank, spec: sp, far, rule: ru, origin: org, seen: asks_visited(x.sheets.rules[ru].sels[r.sel]) })
     }
     for i in 0..out.len() { sort_hits(mut out[i].1) }
     out
 }
+/// Every root of `@scope` number `sc` whose scope holds `n`, nearest first, with its distance.
+fn Sheets.roots_of(s: Sheets, d: Dom, n: u64, sc: u64, host: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let cx = MatchCx { host }
+    let r = n
+    let far: u64 = 0
+    // The scopes around this one hold the element too, and say what the start may look at.
+    let outer: Vec<(u64, u64)> = if s.scopes[sc].parent == NONE { [(NONE, NONE)] } else { s.roots_of(d, n, s.scopes[sc].parent, host) }
+    if outer.len() == 0 { return out }
+    while r != NONE {
+        let ok = false
+        for o in outer { if o.1 < far { continue }
+            cx.root = o.0
+            if s.scopes[sc].plain { if r == s.plain_root(d, sc, host) { ok = true } } else if matches_any(d, r, s.scopes[sc].start, cx) { ok = true } }
+        if ok && s.scopes[sc].end.len() > 0 { cx.root = r
+            let q = n
+            while q != NONE { if matches_any(d, q, s.scopes[sc].end, cx) { ok = false; break }
+                if q == r { break }
+                q = up(d, q, cx) } }
+        if ok { out.push((r, far)) }
+        r = up(d, r, cx)
+        far += 1 }
+    out }
+/// Root of an `@scope` without a start: what holds the sheet.
+fn Sheets.plain_root(s: Sheets, d: Dom, sc: u64, host: u64) -> u64 {
+    let k = s.scopes[sc].at
+    let p = if k == NONE { NONE } else { d.nodes[k].parent }
+    if p != NONE && p != 0 && !(host != NONE && d.nodes[host].shadow == p) { return p }
+    if host != NONE { return host }
+    for z in d.nodes[0].kids { if d.nodes[z].kind == .Element { return z } }
+    NONE }
 /// Puts rules in cascade order, weakest first.
 fn sort_hits(mut v: Vec<Hit>) {
     v.sort_by { (a: Hit, b: Hit) -> Ordering => {
         let ka = (a.origin.to_u64(), a.key, a.layer, a.spec, a.rule)
         let kb = (b.origin.to_u64(), b.key, b.layer, b.spec, b.rule)
-        if ka.0 != kb.0 { cmp64(ka.0, kb.0) } else if ka.1 != kb.1 { cmp64(ka.1, kb.1) } else if ka.2 != kb.2 { cmp64(ka.2, kb.2) } else if ka.3 != kb.3 { cmp64(ka.3, kb.3) } else { cmp64(ka.4, kb.4) }
+        if ka.0 != kb.0 { cmp64(ka.0, kb.0) } else if ka.1 != kb.1 { cmp64(ka.1, kb.1) } else if ka.2 != kb.2 { cmp64(ka.2, kb.2) } else if ka.3 != kb.3 { cmp64(ka.3, kb.3) } else if a.far != b.far { cmp64(b.far, a.far) } else { cmp64(ka.4, kb.4) }
     } }
 }
 /// Marks the default rules of SVG, which only match its elements.

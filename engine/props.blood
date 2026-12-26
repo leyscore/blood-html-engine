@@ -609,10 +609,10 @@ fn old_color(t: [Tok], i: u64) -> bool {
     let f = lower(t[i].s)
     if f == "light-dark" { return false == t[i..skip_block(t, i)].any({ x => x.k == .Func && (x.s is "lab" | "lch" | "oklab" | "oklch" | "color" | "color-mix") }) }
     if !(f is "rgb" | "rgba" | "hsl" | "hsla" | "hwb") { return false }
-    let (a, _) = args_of(t, i)
+    let (a, b) = args_of(t, i)
     let k = a
     skip_ws(t, mut k)
-    !t[k].is_ident("from")
+    !t[k].is_ident("from") && !t[a..b].any({ x => x.is_ident("none") })
 }
 
 fn read_gradient(f: str, t: [Tok], e: Env) -> Option<Gradient> {
