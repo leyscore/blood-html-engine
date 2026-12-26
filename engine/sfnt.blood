@@ -133,13 +133,14 @@ pub fn face_names(d: [u8], start: u64) -> Vec<str> {
     for i in 0..c {
         let o = nm + 6 + i * 12
         let id = r16(d, o + 6)
-        if id != 1 && id != 16 && id != 4 { continue }
+        if id != 1 && id != 16 && id != 4 && id != 6 { continue }
         let pl = r16(d, o)
         let len = r16(d, o + 8)
         let at = st + r16(d, o + 10)
         if at + len > d.len() { continue }
         let s = name_at(d, at, len, pl)
-        let l = lower(s)
+        // The PostScript name is only for `local()`.
+        let l = if id == 6 { "\u{1}${lower(s)}" } else { lower(s) }
         let seen = false
         for z in out { if z == l { seen = true } }
         if !seen && l != "" { out.push(l) }
@@ -389,6 +390,17 @@ fn axis_scalar(c: f64, s: f64, p: f64, e: f64) -> f64 {
     if c == p { return 1.0 }
     if c < p { (c - s) / (p - s) } else { (e - c) / (e - p) }
 }
+
+/// How much a measure of the whole font moves at a place of its axes, from `MVAR`.
+fn Face.moved(f: Face, tag: str, co: [f64]) -> f64 {
+    if f.mvar == 0 || co.len() == 0 { return 0.0 }
+    let st = r16(f.data, f.mvar + 10)
+    if st == 0 { return 0.0 }
+    let size = r16(f.data, f.mvar + 6)
+    for i in 0..r16(f.data, f.mvar + 8) { let at = f.mvar + 12 + i * size
+        if at + 8 > f.data.len() { return 0.0 }
+        if text(f.data[at..at + 4]) == tag { return store_delta(f.data, f.mvar + st, r16(f.data, at + 4), r16(f.data, at + 6), co) } }
+    0.0 }
 
 /// Where the deltas of item `i` are, through an index map.
 fn delta_index(d: [u8], m: u64, i: u64) -> (u64, u64) {

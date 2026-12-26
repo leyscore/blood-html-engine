@@ -619,7 +619,7 @@ fn Page.flex_mm(mut p: Page, b: u64) -> (f64, f64) {
     let hi: f64 = 0.0
     let n: f64 = 0.0
     let all: Vec<(f64, f64)> = []
-    for k in p.flex_kids(b) { let c = p.contrib(k)
+    for k in p.flex_kids(b) { let c = p.contrib_low(k)
         let ks = p.t.b[k].st
         // A stretched box takes its width from the ratio.
         let al = if p.x.st[ks].as_ == .Auto { p.x.st[s].ai } else { p.x.st[ks].as_ }
@@ -652,6 +652,8 @@ fn Page.flex_mm(mut p: Page, b: u64) -> (f64, f64) {
         for q in balanced(w, g, 1.0e9, p.x.st[s].flines) { let t: f64 = 0.0
             for i in q.0..q.1 { t += w[i] + (if i > q.0 { g } else { 0.0 }) }
             hi = fmax(hi, t) } }
+    lo = fmax(lo, 0.0)
+    hi = fmax(hi, lo)
     // Columns that wrap stand side by side.
     let cs = Cs { aw: -1.0, pw: -1.0, ph: -1.0 }
     let lim = p.mmh

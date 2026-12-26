@@ -514,6 +514,8 @@ pub fn read_image(t: [Tok], mut i: u64, e: Env) -> Option<Image> {
     if f == "light-dark" { let v = split_commas(args)
         if v.len() != 2 { return .None }
         let r = if e.dark { v[1] } else { v[0] }
+        let q = trim_range(args, r.0, r.1)
+        if q.1 == q.0 + 1 && args[q.0].is_ident("none") { i = en; return .Some(.None) }
         let k = r.0
         let one_ = read_image(args[0..r.1], mut k, e)
         if one_ is .Some(_) { i = en }
@@ -1698,7 +1700,8 @@ pub fn resolve_url(base: str, u: str) -> str {
     let e = d.len()
     while e > 0 && d[e - 1] != '/' { e -= 1 }
     let q = b.len()
-    for i in 0..b.len() { if b[i] == '?' || b[i] == '#' { q = i; break } }
+    let web = base.starts_with("http")
+    for i in 0..b.len() { if b[i] == '?' && !web || b[i] == '#' { q = i; break } }
     "${text(d[0..e])}${text(b[0..q])}"
 }
 

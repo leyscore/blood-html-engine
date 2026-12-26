@@ -155,6 +155,10 @@ fn parse_complex(t: [Tok], parents: Option<Vec<Complex>>, relative: bool, bare: 
                             i = e
                             any = true
                             continue }
+                        if (out.pe is "before" | "after") && name == "marker" { out.pe = "${out.pe} marker"
+                            i = e
+                            any = true
+                            continue }
                         if out.pe.len() > 0 { return .None }
                         out.pe = match name { "-webkit-input-placeholder" => "placeholder", "-webkit-file-upload-button" => "file-selector-button", _ => name.clone() }
                     } else { return .None }
@@ -289,6 +293,9 @@ fn parse_pseudo_fn(name: str, t: [Tok], parents: Option<Vec<Complex>>) -> Option
         }
         "lang" | "dir" | "state" => {
             let v: str = ""
+            // A name or a string between commas, or nothing is known.
+            for r in split_commas(t) { let (a, b) = trim_range(t, r.0, r.1)
+                if a >= b || t[a..b].any({ q => !(q.k is .Ident | .Str) && !q.is_delim('*') && !q.is_delim('-') }) { return .None } }
             for x in t { if x.k is .Ident | .Str { if v.len() > 0 { v.push(",") }
                 v.push(x.s) } else if x.is_delim('*') { v.push("*") } }
             if v == "" { return .None }
@@ -356,6 +363,8 @@ pub struct MatchCx {
     host: u64 = NONE
     /// Inside `:has()`, where links already seen do not show.
     has: bool = false
+    /// As if no link had been seen.
+    fresh: bool = false
 }
 
 fn el_parent(d: Dom, n: u64) -> u64 {
@@ -477,8 +486,8 @@ fn match_compound(d: Dom, n: u64, c: Compound, cx: MatchCx) -> bool {
     true
 }
 
-/// Whether the selector asks for links already seen: its rule then only gives colours.
-fn asks_visited(c: Complex) -> bool { for q in c.comps { for s in q.parts { if s.k == .Pseudo && s.name == "visited" { return true }
+/// Whether the selector tells links already seen from others.
+fn asks_visited(c: Complex) -> bool { for q in c.comps { for s in q.parts { if s.k == .Pseudo && (s.name is "visited" | "link") { return true }
             if s.k is .Is | .Where | .Not { for z in s.sub { if asks_visited(z) { return true } } } } }
     false }
 const SEEN_PROPS: str = "color background-color border-color border-top-color border-right-color border-bottom-color border-left-color border-block-color border-inline-color border-block-start-color border-block-end-color border-inline-start-color border-inline-end-color outline-color column-rule-color row-rule-color rule-color text-decoration-color text-emphasis-color caret-color fill stroke -webkit-text-fill-color -webkit-text-stroke-color"
@@ -567,7 +576,7 @@ fn match_attr(d: Dom, n: u64, s: Simple) -> bool {
 }
 
 fn has_match(d: Dom, n: u64, c: Complex, cx: MatchCx) -> bool {
-    let sub = MatchCx { scope: n, root: cx.root, host: cx.host, has: true }
+    let sub = MatchCx { scope: n, root: cx.root, host: cx.host, has: true, fresh: cx.fresh }
     let sib = c.comps.len() > 1 && (c.comps[1].comb == '+' || c.comps[1].comb == '~')
     if sib {
         let k = sibling(d, n, false)
@@ -665,8 +674,8 @@ fn match_pseudo(d: Dom, n: u64, s: Simple, cx: MatchCx) -> bool {
             c == 1 }
         "any-link" | "-webkit-any-link" => (tag is "a" | "area") && d.has_attr(n, "href"),
         // Only the page itself is known to have been seen.
-        "link" => (tag is "a" | "area") && d.has_attr(n, "href") && (cx.has || d.attr_or(n, "href", "") != ""),
-        "visited" => (tag is "a" | "area") && d.has_attr(n, "href") && !cx.has && d.attr_or(n, "href", "") == "",
+        "link" => (tag is "a" | "area") && d.has_attr(n, "href") && (cx.has || cx.fresh || d.attr_or(n, "href", "") != ""),
+        "visited" => (tag is "a" | "area") && d.has_attr(n, "href") && !cx.has && !cx.fresh && d.attr_or(n, "href", "") == "",
         "enabled" => (tag is "button" | "input" | "select" | "textarea" | "optgroup" | "option" | "fieldset") && !is_disabled(d, n),
         "disabled" => is_disabled(d, n),
         "checked" => d.has_attr(n, "checked") && (lower(d.attr_or(n, "type", "")) is "checkbox" | "radio") || tag == "option" && is_selected(d, n),

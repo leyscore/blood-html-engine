@@ -98,7 +98,10 @@ pub fn pres_hints(d: Dom, n: u64) -> Vec<Decl> {
         let hasw = !(g == "input" && lower(d.attr_or(n, "type", "")) != "image") && !(g is "tr" | "tbody" | "thead" | "tfoot" | "colgroup")
         let q = n
         if g == "img" { let p = d.nodes[n].parent
-            if d.is_tag(p, "picture") { q = picture_source(d, p, n) } }
+            if d.is_tag(p, "picture") { q = picture_source(d, p, n) }
+            if d.has_attr(n, "sizes") { let z = lower(d.attr_or(n, "sizes", ""))
+                if z == "auto" || z.starts_with("auto,") { o.push(dcl("contain", "size"))
+                    o.push(dcl("contain-intrinsic-size", "300px 150px")) } } }
         for k in split_ws("width height") {
             if k == "width" && !hasw || k == "height" && g == "input" && !hasw || k == "height" && g == "col" { continue }
             let src = if d.has_attr(q, k) { q } else { n }
@@ -219,7 +222,7 @@ pub fn picture_source(d: Dom, p: u64, img: u64) -> u64 {
         if !d.has_attr(k, "srcset") { continue }
         let ty = lower(d.attr_or(k, "type", ""))
         if ty != "" && !(ty is "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml" | "image/avif" | "image/bmp") { continue }
-        if d.has_attr(k, "media") { let s = Sheets {}
+        if d.has_attr(k, "media") { let s = Sheets { vw: d.view[0], vh: d.view[1] }
             if !media_matches(tokenize(d.attr_or(k, "media", "")), s) { continue } }
         return k
     }

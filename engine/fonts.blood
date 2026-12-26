@@ -110,7 +110,7 @@ fn Fonts.aspect(f: Fonts, k: u64, by: u8) -> f64 { let c = f.inst[k].face
 /// Names the system maps to another family, as fontconfig does for Chromium on Linux.
 fn alias_family(n: str) -> str {
     match n {
-        "*serif" | "times" | "times new roman" | "*math" | "*cursive" | "*fantasy" | "*emoji" | "*fangsong" | "*ui-serif" | "*ui-monospace" | "*ui-rounded" => "liberation serif",
+        "*serif" | "times" | "times new roman" | "*math" | "*cursive" | "*fantasy" | "*emoji" | "*fangsong" => "liberation serif",
         "*sans-serif" | "arial" | "helvetica" => "liberation sans",
         "*monospace" | "monospace" => "dejavu sans mono", "courier" | "courier new" => "liberation mono",
         "*system-ui" | "*-apple-system" | "*blinkmacsystemfont" | "*ui-sans-serif" | "ui-sans-serif" | "helvetica neue" | "segoe ui" | "sans" => "inter",
@@ -123,6 +123,7 @@ fn windows_family(n: str) -> str {
     match n {
         "*sans-serif" | "helvetica" => "arial", "*monospace" => "consolas", "*system-ui" | "*blinkmacsystemfont" => "segoe ui", "courier" => "courier new",
         "*cursive" => "comic sans ms", "*fantasy" => "impact", "*math" => "cambria math",
+        "*ui-serif" | "*ui-sans-serif" | "*ui-monospace" | "*ui-rounded" => "",
         _ => if n == "times" || n.starts_with("*") { "times new roman" } else { "" }
     }
 }
@@ -130,6 +131,7 @@ fn windows_family(n: str) -> str {
 fn mac_family(n: str) -> str {
     match n {
         "*sans-serif" => "helvetica", "*monospace" => "menlo", "*cursive" => "apple chancery", "*fantasy" => "papyrus", "*math" => "stix two math",
+        "*ui-serif" | "*ui-sans-serif" | "*ui-monospace" | "*ui-rounded" => "",
         "*system-ui" | "*-apple-system" | "*blinkmacsystemfont" => "system font|.sf ns|.sf ns text|helvetica neue",
         _ => if n.starts_with("*") { "times|times new roman" } else { "" }
     }
@@ -202,7 +204,12 @@ fn Fonts.load(mut f: Fonts, e: u64) -> bool {
             continue }
         if s.starts_with("local:") { let n = text(s[6..])
             let hit = NONE
-            for i in 0..f.list.len() { if !f.list[i].web { for x in f.list[i].names { if x == n && hit == NONE { hit = i } } } }
+            let best: f64 = 1.0e18
+            let own = "\u{1}$n"
+            // The name of a family alone is also the full name of its upright face.
+            for i in 0..f.list.len() { if !f.list[i].web && f.list[i].names.any({ x => x == n || x == own }) { let c = face_cost(f.list[i], 400.0, 100.0, false)
+                    if c < best { best = c
+                        hit = i } } }
             if hit != NONE { if f.load(hit) { f.list[e].face = f.list[hit].face; return true }
                 return false }
             continue }
@@ -235,6 +242,21 @@ fn face_cost(e: FontEntry, w: f64, st: f64, ital: bool) -> f64 {
     }
     c + d
 }
+
+/// Like `face_cost` for a font of the system: the closest weight wins, on the scale of the system.
+fn set_cost(e: FontEntry, w: f64, st: f64, ital: bool) -> f64 {
+    if w >= e.weight && w <= e.whi { return face_cost(e, w, st, ital) }
+    let a = system_weight(w)
+    let b = system_weight(if w < e.weight { e.weight } else { e.whi })
+    let d = if a > b { a - b } else { b - a }
+    // Of two as close, the first by name: Bold, ExtraBold, ExtraLight, Light, Medium, Regular, SemiBold.
+    let tie: f64 = match (e.weight / 100.0).to_u64() { 7 => 0.1, 8 => 0.2, 2 => 0.3, 3 => 0.4, 5 => 0.5, 4 => 0.6, 6 => 0.7, _ => 0.8 }
+    face_cost(e, e.weight, st, ital) + d + tie * 0.1 }
+fn system_weight(w: f64) -> f64 {
+    let at: [f64; 13] = [0.0, 100.0, 200.0, 300.0, 350.0, 380.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0]
+    let to: [f64; 13] = [0.0, 0.0, 40.0, 50.0, 55.0, 75.0, 80.0, 100.0, 180.0, 200.0, 205.0, 210.0, 215.0]
+    for i in 1..13 { if w <= at[i] { return floor(to[i - 1] + (to[i] - to[i - 1]) * (w - at[i - 1]) / (at[i] - at[i - 1])) } }
+    215.0 }
 
 fn Fonts.instance(mut f: Fonts, e: u64, i: Inh) -> u64 {
     let fc = f.list[e].face
@@ -284,7 +306,8 @@ fn Fonts.family(mut f: Fonts, name: str, i: Inh) -> Vec<u64> {
         // Later rules win; the others still serve characters outside their ranges.
         while k > 0 { k -= 1
             if web[k].0 == best { if f.load(web[k].1) { out.push(f.instance(web[k].1, i)) } } }
-        return out
+        // When none can be read, the system may have a font of that name.
+        if out.len() > 0 { return out }
     }
     // What is installed under the name comes first, then what the system puts in its place.
     let tries: Vec<str> = if n.starts_with("*") { [] } else { [n.clone()] }
@@ -296,7 +319,7 @@ fn Fonts.family(mut f: Fonts, name: str, i: Inh) -> Vec<u64> {
         for k in 0..f.list.len() { if f.list[k].web { continue }
             let hit = false
             for x in f.list[k].names { if x == t { hit = true } }
-            if hit { let q = face_cost(f.list[k], i.weight, i.stretch, i.italic != 0)
+            if hit { let q = set_cost(f.list[k], i.weight, i.stretch, i.italic != 0)
                 if q < c { c = q; b = k } } }
         if b != NONE { if f.load(b) { out.push(f.instance(b, i)) }
             return out }
@@ -393,13 +416,18 @@ pub fn Fonts.metrics(mut f: Fonts, i: Inh) -> FM {
     let s = i.fs
     let m = FM { asc: round(s * 0.9), desc: round(s * 0.2), ex: s * 0.5, ch: s * 0.5, ic: s, cap: s * 0.7, ult: s / 20.0, stt: s / 20.0, stp: s * 0.25, sp: s * 0.25 }
     if k != NONE { m = f.inst_metrics(k, f.sized(i, k))
+        // So may the space, for tabs.
+        if !f.covers(k, 32) { for x in v { if f.covers(x, 32) { m.sp = f.inst_metrics(x, f.sized(i, x)).sp
+                    break } } }
         // Digits may come from another font of the list.
         if !f.covers(k, 48) { for x in v { if f.covers(x, 48) { m.ch = f.inst_metrics(x, f.sized(i, x)).ch
                     break } } } }
     if f.want.len() == w0 { f.fmc.insert(key, m) }
     m
 }
-fn Fonts.covers_space(f: Fonts, x: u64) -> bool { f.covers(x, 32) }
+/// Whether a font may be the first of its list: its range holds the space, even when it draws none.
+fn Fonts.covers_space(f: Fonts, x: u64) -> bool { let r = f.list[f.inst[x].entry].ranges
+    r.len() == 0 || r.any({ q => q.0 <= 32 && q.1 >= 32 }) }
 
 pub fn Fonts.inst_metrics(f: Fonts, k: u64, size: f64) -> FM {
     let e = f.inst[k].entry
@@ -407,16 +435,23 @@ pub fn Fonts.inst_metrics(f: Fonts, k: u64, size: f64) -> FM {
     let s = size
     let u = f.faces[fc].upem
     let q = s / u
+    let co = f.inst[k].co.clone()
+    let mv = f.faces[fc].mvar != 0 && co.len() > 0
     let a = f.faces[fc].asc * q
     let d = f.faces[fc].desc * q
     let g = f.faces[fc].gap * q
+    if mv { a += f.faces[fc].moved("hasc", co) * q
+        d -= f.faces[fc].moved("hdsc", co) * q
+        g += f.faces[fc].moved("hlgp", co) * q }
     if f.list[e].asc >= 0.0 { a = f.list[e].asc * s }
     if f.list[e].desc >= 0.0 { d = f.list[e].desc * s }
     if f.list[e].gap >= 0.0 { g = f.list[e].gap * s }
     let ex = f.faces[fc].xh * q
+    if mv && ex > 0.0 { ex += f.faces[fc].moved("xhgt", co) * q }
     if ex <= 0.0 { let b = f.faces[fc].outline_top('x', s)
         ex = if b > 0.0 { b } else { a } }
     let cap = f.faces[fc].cap * q
+    if mv && cap > 0.0 { cap += f.faces[fc].moved("cpht", co) * q }
     if cap <= 0.0 { let b = f.faces[fc].outline_top('H', s)
         cap = if b > 0.0 { b } else { a } }
     let z = f.faces[fc].glyph('0')
@@ -427,7 +462,7 @@ pub fn Fonts.inst_metrics(f: Fonts, k: u64, size: f64) -> FM {
     let (ema, emd) = f.em_box(k, s)
     ema = fmin(round(a), ema)
     emd = fmin(round(d), emd)
-    FM { asc: round(a), desc: round(d), ema, emd, gap: g, ex, ch, ic, cap, ulp: f.faces[fc].ulp * q, ult: f.faces[fc].ult * q, stp: f.faces[fc].stp * q, stt: f.faces[fc].stt * q, sp: ft_adv(f.faces[fc].advance(sg, f.inst[k].co), s, u), inst: k }
+    FM { asc: round(a), desc: round(d), ema, emd, gap: g, ex, ch, ic, cap, ulp: (f.faces[fc].ulp + (if mv { f.faces[fc].moved("undo", co) } else { 0.0 })) * q, ult: (f.faces[fc].ult + (if mv { f.faces[fc].moved("unds", co) } else { 0.0 })) * q, stp: (f.faces[fc].stp + (if mv { f.faces[fc].moved("stro", co) } else { 0.0 })) * q, stt: (f.faces[fc].stt + (if mv { f.faces[fc].moved("strs", co) } else { 0.0 })) * q, sp: ft_adv(f.faces[fc].advance(sg, f.inst[k].co), s, u), inst: k }
 }
 /// The em box: the typographic extents brought to the size of the letters.
 fn Fonts.em_box(f: Fonts, k: u64, s: f64) -> (f64, f64) {
@@ -660,8 +695,10 @@ pub fn Fonts.shape(mut f: Fonts, i: Inh, t: [u32], rtl: bool, ctx: u8 = 0) -> Ve
                 if z.u is 0x200d | 0x200c { adv = 0.0 }
                 seg.push(Glyph { inst: it.2, g: if z.u is 0x200d | 0x200c { 0xffff_ffff } else { z.g }, cl: z.cl, adv, dx: z.dx * q, dy: -z.dy * q, size, u: z.u, sp: z.u == 32 || z.u == 0xa0 })
             }
-            if f.faces[fc].cbdt != 0 { for z in 0..seg.len() { let a2 = f.faces[fc].bitmap_advance(seg[z].g, size)
-                if a2 > 0.0 { seg[z].adv = a2 } } }
+            // Pictures of a font that the page names are as wide as whole pixels; those of a font found for lack of better are not.
+            if f.faces[fc].cbdt != 0 { let named = !f.list[f.inst[it.2].entry].web && f.faces_for(i).contains(it.2)
+                for z in 0..seg.len() { let a2 = f.faces[fc].bitmap_advance(seg[z].g, size)
+                    if a2 > 0.0 { seg[z].adv = if named { round(a2) } else { a2 } } } }
             // Letters that stand up in vertical text.
             if i.wm is 1 | 2 && i.orient != 2 { let fm = f.inst_metrics(it.2, size)
                 for z in 0..seg.len() { if i.orient == 1 || stands_up(seg[z].u) { seg[z].up = true

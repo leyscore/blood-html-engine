@@ -525,7 +525,7 @@ fn Page.table(mut p: Page, b: u64, cs: Cs) {
     let top = p.captions(p.tabs[ti].top.clone(), w, 0.0)
     let th = if cs.fh >= 0.0 { cs.fh } else { p.def_h(b, cs) }
     if th < 0.0 && p.g[b].ratio > 0.0 { th = p.clamp_h(b, lu(fmax(w - ew, 0.0) / p.g[b].ratio), cs, -1.0) }
-    let mh = if p.g[b].minh.k == .Px { p.len_h(b, p.g[b].minh, cs) } else { -1.0 }
+    let mh = if p.g[b].minh.k == .Px { p.min_h(b, cs) } else { -1.0 }
     if cs.fh < 0.0 { th = fmax(th, mh) } else { th = fmax(th - top - p.captions(p.tabs[ti].bot.clone(), w, 0.0), 0.0) }
     for r in 0..nr { let k = rows[r]
         let l = p.g[k].h

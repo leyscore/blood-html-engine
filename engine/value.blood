@@ -521,12 +521,13 @@ pub fn Color.fill_from(a: Color, b: Color, sp: u8) -> Color {
     Color { r: v[0], g: v[1], b: v[2], a: al }
 }
 /// `grad`: as gradients do, where greys keep a trace of a hue in Oklch.
-fn mix_as(a0: Color, b0: Color, t: f64, sp: u8, hue: u8, grad: bool) -> Color {
+fn mix_as(a0: Color, b0: Color, t: f64, sp: u8, hue: u8, grad: bool) -> Color { mix_ends(a0, b0, sp, hue, grad).at(t) }
+/// Two colours ready to be mixed: their places in the space `sp`, the hue of the second one following that of the first.
+@derive(Copy) pub struct Blend { x: [f64; 3], y: [f64; 3], a: f64, b: f64, sp: u8 }
+fn mix_ends(a0: Color, b0: Color, sp: u8, hue: u8, grad: bool) -> Blend {
     let a = a0
     let b = b0
     if a0.none & 8 != 0 && b0.none & 8 == 0 { a.a = b0.a } else if b0.none & 8 != 0 { b.a = a0.a }
-    let al = a.a + (b.a - a.a) * t
-    if al <= 0.0 { return Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } }
     let x = to_space(a, sp)
     let y = to_space(b, sp)
     let ha = hue_axis(sp)
@@ -542,18 +543,21 @@ fn mix_as(a0: Color, b0: Color, t: f64, sp: u8, hue: u8, grad: bool) -> Color {
         if ca { x[ha] = y[ha] }
         if cb { y[ha] = x[ha] }
         if grad && sp == 3 && ca != cb { if ca && x[0] > 0.01 { x[2] = trace_hue(y[2]) } else if cb && y[0] > 0.01 { y[2] = trace_hue(x[2]) } }
+        let d = y[ha] - x[ha]
+        if hue == 0 { if d > 180.0 { d -= 360.0 } else if d < -180.0 { d += 360.0 } }
+        else if hue == 1 { if d > 0.0 && d < 180.0 { d -= 360.0 } else if d > -180.0 && d <= 0.0 { d += 360.0 } }
+        else if hue == 2 { if d < 0.0 { d += 360.0 } } else if d > 0.0 { d -= 360.0 }
+        y[ha] = d // The way to go, for a hue.
     }
+    Blend { x, y, a: a.a, b: b.a, sp }
+}
+fn Blend.at(m: Blend, t: f64) -> Color {
+    let al = m.a + (m.b - m.a) * t
+    if al <= 0.0 { return Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } }
+    let ha = hue_axis(m.sp)
     let o: [f64; 3] = [0.0; 3]
-    for i in 0..3 {
-        if i == ha {
-            let d = y[i] - x[i]
-            if hue == 0 { if d > 180.0 { d -= 360.0 } else if d < -180.0 { d += 360.0 } }
-            else if hue == 1 { if d > 0.0 && d < 180.0 { d -= 360.0 } else if d > -180.0 && d <= 0.0 { d += 360.0 } }
-            else if hue == 2 { if d < 0.0 { d += 360.0 } } else if d > 0.0 { d -= 360.0 }
-            o[i] = x[i] + d * t
-        } else { o[i] = (x[i] * a.a * (1.0 - t) + y[i] * b.a * t) / al }
-    }
-    let r = from_space(o, sp)
+    for i in 0..3 { o[i] = if i == ha { m.x[i] + m.y[i] * t } else { (m.x[i] * m.a * (1.0 - t) + m.y[i] * m.b * t) / al } }
+    let r = from_space(o, m.sp)
     Color { r: r[0], g: r[1], b: r[2], a: al }
 }
 
@@ -583,6 +587,20 @@ fn channel(t: [Tok], mut i: u64, e: Env, full: f64, names: [str], vals: [f64]) -
     if is_math(t[i]) { if calc_atom(t, mut i, e) is .Some(v) { return .Some(if v.ty == 1 { v.l.t[1] * full } else { v.l.t[0] }) }
         return .None }
     read_number(t, mut i, e)
+}
+
+/// A colour on its own, as `0xRRGGBBAA`: any that CSS names or computes, except the text's own.
+pub fn color_of(s: str) -> Option<u32> {
+    let t = tokenize(s)
+    let i: u64 = 0
+    skip_ws(t, mut i)
+    let c = read_color(t, mut i, Env {})?
+    skip_ws(t, mut i)
+    if c.cur || (i < t.len()) { return .None }
+    let b = [c.r, c.g, c.b, c.a]
+    let out: u32 = 0
+    for x in b { out = (out << 8) | round(fclamp(x, 0.0, 1.0) * 255.0).to_u32() }
+    .Some(out)
 }
 
 pub fn read_color(t: [Tok], mut i: u64, e: Env) -> Option<Color> {

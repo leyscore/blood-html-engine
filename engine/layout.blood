@@ -67,6 +67,8 @@ pub struct Page {
     tried: Vec<(u64, u64)> = []
     /// Grid measured as if it had nothing in it.
     hollow: u64 = NONE
+    /// Nothing moves boxes once they are laid out: what they hold stays where it is.
+    still: bool = false
     /// A box measured with this border-box height, which its container gives it.
     fixb: u64 = NONE
     /// Item measured without its size across its own lines, and item measured at its narrowest.
@@ -91,6 +93,8 @@ pub struct Page {
     fit: Fit = Fit {}
     /// Character set narrow at the end of the line being made.
     trim_at: u64 = NONE
+    /// How far the text being painted sank to a whole pixel.
+    sink: f64 = 0.0
     /// What is told about now only wants to stay together.
     fkeep: bool = false
     /// What stands under the last line of the box being laid out, that no break may part from it.
@@ -326,20 +330,30 @@ fn Page.lay_root(mut p: Page) {
         p.extent()
         return }
     let m = p.margins(r, iw)
-    p.lay(r, Cs { aw: iw, pw: iw, ph: ih, ah: ih }, mut fl, 0.0, 0.0)
+    p.lay(r, Cs { aw: iw, pw: iw, ph: ih, ah: ih, shrink: p.g[r].float != 0 }, mut fl, 0.0, 0.0)
     let free = iw - p.t.b[r].w - m[1] - m[3]
     let x = m[3]
-    if free > 0.0 { if p.g[r].m[3].is_auto() { x += if p.g[r].m[1].is_auto() { free / 2.0 } else { free } } else if p.g[r].rtl && !p.g[r].m[1].is_auto() { x += free } }
+    if p.g[r].float != 0 { if p.g[r].float == 2 { x += free } }
+    else if free > 0.0 { if p.g[r].m[3].is_auto() { x += if p.g[r].m[1].is_auto() { free / 2.0 } else { free } } else if p.g[r].rtl && !p.g[r].m[1].is_auto() { x += free } }
     else if p.g[r].rtl { x += free }
     p.t.b[r].x = x + p.gl
     p.t.b[r].y = m[0]
     let rw = p.wm(r)
     p.to_phys(r, rw, iw, ih)
-    p.phys(r)
-    p.rel(r)
-    p.positioned(r)
+    // Most pages have nothing for some of these walks to find.
+    let flat = p.t.cutups.len() == 0
+    let out = false
+    let sticks = false
+    let whole = true
+    for s in p.x.st { if s.i.wm != 0 { flat = false }
+        if s.ncol > 0 || !s.colw.is_auto() { whole = false }
+        match s.pos { .Static => {}, .Relative => flat = false, .Sticky => sticks = true, _ => out = true } }
+    if !flat { p.phys(r)
+        p.rel(r) }
+    if out || !flat { p.positioned(r) }
     if p.snaps() { p.snap_all(r) }
-    p.sticky(r)
+    if sticks { p.sticky(r) }
+    p.still = flat && !out && !sticks && whole && !p.snaps()
     p.extent()
 }
 
@@ -421,6 +435,12 @@ fn Page.len_h(p: Page, b: u64, l: Len, cs: Cs) -> f64 {
     let v = lu(l.at(cs.ph))
     if p.g[b].bb { fmax(v, e) } else { fmax(v, 0.0) + e }
 }
+/// The least height. What is known of it counts even where a percentage cannot be.
+fn Page.min_h(p: Page, b: u64, cs: Cs) -> f64 { let l = p.g[b].minh
+    if l.k == .Px && l.has_pct() && cs.ph < 0.0 { let c = cs
+        c.ph = 0.0
+        return p.len_h(b, l, c) }
+    p.len_h(b, l, cs) }
 fn Page.clamp_w(mut p: Page, b: u64, w: f64, cs: Cs) -> f64 {
     let r = w
     let mx = p.g[b].maxw
@@ -442,7 +462,7 @@ fn Page.clamp_h(p: Page, b: u64, h: f64, cs: Cs, nat: f64) -> f64 {
     let mn = p.g[b].minh
     if natural >= 0.0 && p.g[b].ratio > 0.0 && p.g[b].h.is_auto() && p.t.b[b].k != .Repl { natural = p.ratio_h(b, p.t.b[b].w) }
     if mn.k is .MinC | .MaxC | .FitC { if natural >= 0.0 { r = fmax(r, mn.pass(natural, p.t.b[b].eh(), p.g[b].bb)) } }
-    else if !mn.is_auto() { let v = p.len_h(b, mn, cs)
+    else if !mn.is_auto() { let v = p.min_h(b, cs)
         if v >= 0.0 { r = fmax(r, v) } }
     else if mn.sized() && !(p.t.b[b].parent != NONE && p.g[p.t.b[b].parent].disp is .Flex | .InlineFlex) && p.g[b].ratio <= 0.0 { r = fmax(r, mn.pass(p.t.b[b].eh(), p.t.b[b].eh(), p.g[b].bb)) }
     fmax(r, p.t.b[b].eh())
@@ -484,7 +504,7 @@ fn Page.width_in(mut p: Page, b: u64, cs: Cs) -> f64 {
             // Limits on the height carry over through the ratio.
             let mx = if p.g[b].maxh.k == .Px { p.len_h(b, p.g[b].maxh, cs) } else { -1.0 }
             if mx >= 0.0 { w = fmin(w, p.ratio_w(b, mx)) }
-            let mn = if p.g[b].minh.k == .Px { p.len_h(b, p.g[b].minh, cs) } else { -1.0 }
+            let mn = if p.g[b].minh.k == .Px { p.min_h(b, cs) } else { -1.0 }
             if mn >= 0.0 { w = fmax(w, p.ratio_w(b, mn)) }
         }
     }
@@ -503,6 +523,7 @@ fn Page.lay(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
                     p.t.b[b].w = r[0]; p.t.b[b].h = r[1]; p.t.b[b].base = r[2]; p.t.b[b].last = r[3]
                     return } } }
         p.lay_now(b, cs, mut fl, bx, by)
+        p.t.b[b].far = [-1.0; 2]
         let r: [f64; 4] = [p.t.b[b].w, p.t.b[b].h, p.t.b[b].base, p.t.b[b].last]
         let q = cs
         q.auto_h = p.t.b[b].now_auto
@@ -780,7 +801,7 @@ fn Page.fieldset(mut p: Page, b: u64, i: u64, cs: Cs, mut fl: Floats, bx: f64, b
         if h >= 0.0 { hs.fh = lu(h); hs.fhd = true; hs.fw = w } }
     let lim = (p.g[b].minh, p.g[b].maxh)
     let more = if (p.g[b].cont & 1) != 0 { 0.0 } else { need - bt }
-    if hs.fh < 0.0 && !p.g[b].bb { let mn = p.len_h(b, p.g[b].minh, cs)
+    if hs.fh < 0.0 && !p.g[b].bb { let mn = p.min_h(b, cs)
         let mx = p.len_h(b, p.g[b].maxh, cs)
         if p.g[b].minh.k == .Px && mn >= 0.0 { p.g[b].minh = px(fmax(mn - p.t.b[b].eh() - more, 0.0)) }
         if p.g[b].maxh.k == .Px && mx >= 0.0 { p.g[b].maxh = px(fmax(mx - p.t.b[b].eh() - more, 0.0)) } }
@@ -834,7 +855,7 @@ fn Page.lay_orth(mut p: Page, b: u64, cs: Cs) {
     let room = if cs.ah >= 0.0 { cs.ah } else if cs.ph >= 0.0 { cs.ph } else { icb }
     if cs.ah < 0.0 && cs.ph < 0.0 && up != NONE { // Limits on the container count too.
         if p.g[up].maxh.k == .Px && !p.g[up].maxh.has_pct() { room = fmin(room, p.len_h(up, p.g[up].maxh, cs)) }
-        if p.g[up].minh.k == .Px && !p.g[up].minh.has_pct() { room = fmax(room, p.len_h(up, p.g[up].minh, cs)) }
+        if p.g[up].minh.k == .Px && !p.g[up].minh.has_pct() { room = fmax(room, p.min_h(up, cs)) }
         room = fmin(fmax(room - p.t.b[up].eh(), 0.0), icb) }
     let pcs = Cs { aw: room, pw: cs.pw, ph: cs.pw, fw: cs.fh, fh: cs.fw, fhd: true, shrink: true, ah: if cs.shrink { -1.0 } else { cs.aw }, own: true }
     // Percentages along the own line refer to the other size of the container.
@@ -905,6 +926,8 @@ fn Page.align_content(mut p: Page, b: u64, content: f64, room: f64) {
     if a is .Around | .Evenly && free < 0.0 { dy = 0.0 }
     if dy == 0.0 || (p.g[b].cont & 1) != 0 && false { return }
     p.shift_content(b, 0.0, dy)
+    let m = p.t.b[b].mark
+    if m != NONE { p.t.b[m].y += dy; p.t.b[m].sy += dy }
 }
 /// Moves everything inside `b` but not its own box.
 fn Page.shift_content(mut p: Page, b: u64, dx: f64, dy: f64) {
@@ -1230,6 +1253,7 @@ fn Page.flow(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by:
                 if !any && cur == 0.0 && !p.x.st[st].i.indent_hang { let ind = lu(p.x.st[st].i.indent.at(cw))
                     if rtl { r -= ind } else { l += ind } }
                 p.t.b[k].sx = ox + (match al { .Center => (l + r) / 2.0, .Right => r, .Left => l, .End => if rtl { l } else { r }, _ => if rtl { r } else { l } })
+                p.t.b[k].sal = (p.t.b[k].sal & 0xec) | (if rtl { 2 } else { 0 })
                 p.t.b[k].saw = 0.0 }
             let q = p.with_cut(k, cw, rtl)
             p.t.b[k].sx += q.0; p.t.b[k].sy += q.1
@@ -1879,7 +1903,10 @@ fn Page.no_text_base(p: Page, b: u64, k: u64) -> f64 { let h = p.t.b[k].h
     match p.wm(b) { 1 | 2 if o != 2 => h / 2.0, 2 => 0.0, _ => h } }
 
 /// What a child asks from a container that sizes itself: margin box, min and max.
-fn Page.contrib(mut p: Page, k: u64) -> (f64, f64) {
+fn Page.contrib(mut p: Page, k: u64) -> (f64, f64) { let r = p.contrib_low(k)
+    (fmax(r.0, 0.0), fmax(r.1, 0.0)) }
+/// The same where margins may take more than the box brings.
+fn Page.contrib_low(mut p: Page, k: u64) -> (f64, f64) {
     if !p.t.b[k].laid { return p.contrib_raw(k) }
     // Its edges may hold percentages of a width that no longer counts.
     let pad = p.t.b[k].pad
@@ -1908,7 +1935,7 @@ fn Page.contrib_raw(mut p: Page, k: u64) -> (f64, f64) {
             else { let mx = if p.g[k].maxh.k == .Px { p.len_h(k, p.g[k].maxh, cs) } else { -1.0 }
                 if mx >= 0.0 { let v = p.ratio_w(k, mx)
                     lo = fmin(lo, v); hi = fmin(hi, v) }
-                let mn = if p.g[k].minh.k == .Px { p.len_h(k, p.g[k].minh, cs) } else { -1.0 }
+                let mn = if p.g[k].minh.k == .Px { p.min_h(k, cs) } else { -1.0 }
                 if mn >= 0.0 { let v = p.ratio_w(k, mn)
                     lo = fmax(lo, v); hi = fmax(hi, v) } } }
         if l.sized() { let ew = p.t.b[k].ew()
@@ -1929,7 +1956,7 @@ fn Page.contrib_raw(mut p: Page, k: u64) -> (f64, f64) {
     if mn.mixed() { let v = p.len_w(k, px(mn.at(0.0)), cs)
         lo = fmax(lo, v); hi = fmax(hi, v) }
     let mm = m[1] + m[3]
-    (fmax(lo + mm, 0.0), fmax(hi + mm, 0.0))
+    (lo + mm, hi + mm)
 }
 fn Page.flow_mm(mut p: Page, b: u64) -> (f64, f64) {
     let lo: f64 = 0.0
@@ -1951,7 +1978,7 @@ fn Page.flow_mm(mut p: Page, b: u64) -> (f64, f64) {
             if (p.g[k].clear & 2) != 0 { flr = 0.0 } }
         if p.g[k].bfc { // Its margins go under the floats beside it.
             let m = p.margins(k, 0.0)
-            hi = fmax(hi, c.1 - m[3] - m[1] + fmax(fll, m[3]) + fmax(flr, m[1])); fll = 0.0; flr = 0.0 }
+            hi = fmax(hi, c.1 - m[3] - m[1] + (if fll > 0.0 { fmax(fll, m[3]) } else { m[3] }) + (if flr > 0.0 { fmax(flr, m[1]) } else { m[1] })); fll = 0.0; flr = 0.0 }
         else { hi = fmax(hi, fmax(c.1, fll + flr)); if !p.is_thru(k, 0.0, -1.0) { hi = fmax(hi, fll + flr); fll = 0.0; flr = 0.0 } }
     }
     (lo, fmax(hi, fll + flr))
@@ -2239,15 +2266,24 @@ fn Page.place_free(mut p: Page, k: u64) {
     let filh = t != NOBASE && bt != NOBASE && p.g[k].h.is_auto() && !repl && als is .Auto | .Normal | .Stretch && !(p.g[k].disp is .Table | .InlineTable)
     let cs = Cs { aw: fmax(aw, 0.0), pw: cw, ph: ch, shrink: !fill, ah: fmax(ah, 0.0) }
     let rat = p.g[k].ratio > 0.0
-    if filh && !(rat && fill) { let nat: f64 = -1.0
+    let wa = p.g[k].w.is_auto()
+    let ha = p.g[k].h.is_auto()
+    // Asked for in so many words, stretching goes before the ratio.
+    let hard_w = js == .Stretch && l != NOBASE && r != NOBASE && wa && (rat || repl)
+    let hard_h = als == .Stretch && t != NOBASE && bt != NOBASE && ha && (rat || repl)
+    if filh && (!rat || hard_h || wa && (own != 0 || !fill)) { let nat: f64 = -1.0
         // Limits that depend on the content need its height first.
         if p.g[k].maxh.k is .MinC | .MaxC | .FitC || p.g[k].minh.k is .MinC | .MaxC | .FitC { let none = Floats {}
             p.lay(k, cs, mut none, 0.0, 0.0)
             nat = p.t.b[k].h }
         cs.fh = p.clamp_h(k, fmax(ah - m[0] - m[2], p.t.b[k].eh()), cs, nat)
-        if rat && p.g[k].w.is_auto() { cs.fw = p.clamp_w(k, p.ratio_w(k, cs.fh), cs) } }
-    if (own != 0 || knob) && fill && (!rat || own != 0 && !filh && p.g[k].h.is_auto()) { cs.fw = p.clamp_w(k, fmax(aw - m[1] - m[3], p.t.b[k].ew()), cs)
-        if rat { cs.fh = p.clamp_h(k, p.ratio_h(k, cs.fw), cs, -1.0) } }
+        if rat && wa && !hard_w && !(own == 0 && fill) { let free = p.ratio_w(k, cs.fh)
+            cs.fw = p.clamp_w(k, free, cs)
+            // Held by a limit, its width decides the height in turn.
+            if (!hard_h || own != 0) && std.f64.abs(free - cs.fw) > 0.001 { cs.fh = p.clamp_h(k, p.ratio_h(k, cs.fw), cs, -1.0) } } }
+    if hard_w || (own != 0 || knob) && fill && (!rat || own != 0 && !filh && ha) { cs.fw = p.clamp_w(k, fmax(aw - m[1] - m[3], p.t.b[k].ew()), cs)
+        if rat && !repl && ha && !hard_h { cs.fh = p.clamp_h(k, p.ratio_h(k, cs.fw), cs, -1.0) } }
+    if repl && hard_h { cs.fh = p.clamp_h(k, fmax(ah - m[0] - m[2], p.t.b[k].eh()), cs, -1.0) }
     let fl = Floats {}
     p.lay(k, cs, mut fl, 0.0, 0.0)
     let w = p.t.b[k].w
@@ -2392,11 +2428,11 @@ fn Page.extent(mut p: Page) {
     p.width = p.vw
     p.height = p.vh
     let e = p.reach(r, 0.0, 0.0)
-    p.width = fmax(p.width, ceil(e.0 - 0.01))
-    p.height = fmax(p.height, ceil(e.1 - 0.01))
+    p.width = fmax(p.width, round(e.0))
+    p.height = fmax(p.height, round(e.1))
 }
 /// Right and bottom edges of `b` and what it shows outside itself.
-fn Page.reach(p: Page, b: u64, x: f64, y: f64) -> (f64, f64) {
+fn Page.reach(mut p: Page, b: u64, x: f64, y: f64) -> (f64, f64) {
     let ax = x + p.t.b[b].x + p.t.b[b].rx
     let ay = y + p.t.b[b].y + p.t.b[b].ry
     let s = p.t.b[b].st
@@ -2405,17 +2441,28 @@ fn Page.reach(p: Page, b: u64, x: f64, y: f64) -> (f64, f64) {
     if b == p.t.root { r += p.t.b[b].mar[1]; q += p.t.b[b].mar[2] }
     if p.x.st[s].pos == .Fixed { return (0.0, 0.0) }
     if (p.g[b].scrollx || p.g[b].scrolly || p.x.st[s].ovy == .Clip) && b != p.t.root && !(p.t.b[b].parent == p.t.root) || p.t.b[b].k == .Repl { return (r, q) }
-    if p.t.b[b].vm == 0 && p.t.b[b].mc.len() == 0 { for l in p.t.b[b].lines { q = fmax(q, ay + l.y + l.h); r = fmax(r, ax + l.x1) } }
+    let keep = p.still && p.g[b].bfc && p.t.b[b].k == .Block
+    if keep && p.t.b[b].far[0] >= 0.0 { return (fmax(r, ax + p.t.b[b].far[0]), fmax(q, ay + p.t.b[b].far[1])) }
+    let u: (f64, f64) = (0.0, 0.0)
+    if p.t.b[b].vm == 0 && p.t.b[b].mc.len() == 0 { for l in p.t.b[b].lines { u = (fmax(u.0, ax + l.x1), fmax(u.1, ay + l.y + l.h)) } }
     let v = p.reach_kids(b, ax, ay)
-    (fmax(r, v.0), fmax(q, v.1))
+    u = (fmax(u.0, v.0), fmax(u.1, v.1))
+    if keep { p.t.b[b].far = [fmax(u.0 - ax, 0.0), fmax(u.1 - ay, 0.0)] }
+    (fmax(r, u.0), fmax(q, u.1))
 }
-fn Page.reach_kids(p: Page, b: u64, x: f64, y: f64) -> (f64, f64) {
+fn Page.reach_kids(mut p: Page, b: u64, x: f64, y: f64) -> (f64, f64) {
     let r: f64 = 0.0
     let q: f64 = 0.0
     if p.t.b[b].mc.len() > 0 { for q in p.t.b[b].cols { if p.t.b[b].vm == 0 { let w = q.n.to_f64() * (q.w + q.gap) - q.gap
                 r = fmax(r, x + p.t.b[b].bor[3] + p.t.b[b].pad[3] + w) } } }
-    for k in p.t.b[b].kids { if p.t.b[k].k == .Text || p.t.b[b].mc.len() > 0 && !p.t.b[k].span && !(p.g[k].pos is .Absolute | .Fixed) { continue }
+    for i in 0..p.t.b[b].kids.len() { let k = p.t.b[b].kids[i]
+        if p.t.b[k].k == .Text || p.t.b[b].mc.len() > 0 && !p.t.b[k].span && !(p.g[k].pos is .Absolute | .Fixed) { continue }
         let v = if p.t.b[k].k == .Inline { p.reach_kids(k, x, y) } else { p.reach(k, x, y) }
+        // What is moved or turned counts where it is seen.
+        if p.t.b[k].k != .Inline && p.x.st[p.t.b[k].st].has_tf() && v.0 > 0.0 { let ax = x + p.t.b[k].x + p.t.b[k].rx
+            let ay = y + p.t.b[k].y + p.t.b[k].ry
+            let r = p.tf_of(k).box_(ax, ay, v.0 - ax, v.1 - ay)
+            v = (r.2, r.3) }
         r = fmax(r, v.0)
         q = fmax(q, v.1) }
     (r, q)

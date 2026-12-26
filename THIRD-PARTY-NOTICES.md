@@ -20,6 +20,14 @@ The patterns in `engine/hyph.blood` are the « hyph-en-us » set of the TeX comm
 - Copying and distribution of these patterns, with or without modification, are permitted in any medium without royalty provided
   the copyright notice and this notice are preserved.
 
+### AVIF decoding
+
+`engine/avif/` follows rav1d 1.1.0, the Rust port of dav1d.
+
+- Copyright © 2018-2019, VideoLAN and dav1d authors
+- Copyright © 2023-2024, VideoLAN, dav1d authors, and Internet Security Research Group
+- BSD 2-Clause License, see [engine/avif/LICENSE-DAV1D](engine/avif/LICENSE-DAV1D)
+
 ## Downloaded when building
 
 Packages of [Blood](https://github.com/anomalyco/blood) 0.0.23: `image`, `brotli`, `html`, and the standard library.

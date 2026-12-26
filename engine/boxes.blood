@@ -151,6 +151,8 @@ pub struct Bx {
     lay_cs: Cs = Cs { aw: 0.0, pw: 0.0, ph: 0.0 }
     lay_r: [f64; 4] = [0.0; 4]
     memo: Vec<Memo> = []
+    /// How far what it holds reaches, from its corner; not known before 0. Kept until it is laid out again.
+    far: [f64; 2] = [-1.0; 2]
     /// Subgrid: how many tracks come from the parent, their sizes, gaps and line names.
     subc: u64 = 0
     subr: u64 = 0
@@ -408,10 +410,11 @@ fn Tree.child(mut t: Tree, d: Dom, mut x: Styler, mut f: Fonts, k: u64, p: u64, 
                 _ => {} } }
     }
     if rk != .None {
-        let url = if rk == .Img { image_src(d, k) } else if rk == .Video { d.attr_or(k, "poster", "") } else { "" }
-        let b = t.add(Bx { k: .Repl, rk, st: s, node: k, url: pic_url(x.sheets.base, url) }, p)
+        let pick: (str, f64) = if rk == .Img { image_pick(d, k) } else { (if rk == .Video { d.attr_or(k, "poster", "") } else { "" }, 1.0) }
+        let url = pic_url(x.sheets.base, pick.0)
+        let b = t.add(Bx { k: .Repl, rk, st: s, node: k, url: if pick.1 == 1.0 || url == "" { url.clone() } else { "\u{4}${pick.1}\u{4}$url" } }, p)
         t.of[k] = b
-        if rk == .Img && (g == "img" || g == "input") { t.b[b].alt = url == "" || x.broken(t.b[b].url) }
+        if rk == .Img && (g == "img" || g == "input") { t.b[b].alt = url == "" || x.broken(url) }
         if rk == .Svg { t.foreign(d, mut x, mut f, k, b, depth) }
         return
     }
@@ -446,18 +449,40 @@ fn span_attr(d: Dom, n: u64, a: str, def: u64) -> u64 { if !d.has_attr(n, a) { r
     if parse_num(text(b[0..e])) is .Some(q) { q.to_u64() } else { def } }
 fn img_url(im: Image) -> str { match im { .Url(u) => u.clone(), _ => "" } }
 
-pub fn image_src(d: Dom, k: u64) -> str {
+pub fn image_src(d: Dom, k: u64) -> str { image_pick(d, k).0 }
+/// The address of an image, and how many of its pixels make one of the page.
+fn image_pick(d: Dom, k: u64) -> (str, f64) {
     let p = d.nodes[k].parent
     let q = if p != NONE && d.is_tag(p, "picture") { picture_source(d, p, k) } else { k }
-    if d.has_attr(q, "srcset") { let v = best_src(d.attr_or(q, "srcset", ""))
-        if v != "" { return v } }
-    if d.nodes[k].tag == "object" { return d.attr_or(k, "data", "") }
-    d.attr_or(k, "src", "")
-}
-/// The 1x candidate of a `srcset`, or the smallest one that covers the page width.
-fn best_src(s: str) -> str {
-    let best: str = ""
-    let score: f64 = 1e18
+    let plain = if d.nodes[k].tag == "object" { d.attr_or(k, "data", "") } else { d.attr_or(k, "src", "") }
+    if !d.has_attr(q, "srcset") { return (plain, 1.0) }
+    let v = best_src(d.attr_or(q, "srcset", ""), d.attr_or(q, "sizes", ""), if q == k { plain.clone() } else { "" }, d.view)
+    if v.0 == "" { (plain, 1.0) } else { v } }
+/// The room that `sizes` announces for an image.
+fn slot_width(sizes: str, view: [f64; 2]) -> f64 {
+    let s = Sheets { vw: view[0], vh: view[1] }
+    let e = Env { vw: view[0], vh: view[1] }
+    let t = tokenize(sizes)
+    for r in split_commas(t) {
+        let (a, z) = trim_range(t, r.0, r.1)
+        if a >= z { continue }
+        // The length is the last value: a word, or a function with its brackets.
+        let i = z - 1
+        if t[i].k == .RP { let deep: u64 = 0
+            while true {
+                if t[i].k == .RP { deep += 1 } else if t[i].k is .Func | .LP { deep -= 1 }
+                if deep == 0 || i == a { break }
+                i -= 1 } }
+        if i > a && !media_matches(t[a..i], s) { continue }
+        let k = i
+        if read_len(t, mut k, e, false) is .Some(l) { let w = l.at(0.0)
+            if k == z && w >= 0.0 && l.at(100.0) == w { return w } } }
+    view[0] }
+/// The candidate of a `srcset` to show, with its density: the lightest one that is sharp enough, or else the sharpest.
+fn best_src(s: str, sizes: str, plain: str, view: [f64; 2]) -> (str, f64) {
+    let best: (str, f64) = ("", 1.0)
+    let slot: f64 = -1.0
+    let one = false
     let b: [u8] = s
     let i: u64 = 0
     while i < b.len() {
@@ -470,15 +495,24 @@ fn best_src(s: str) -> str {
         let u = text(b[a..e])
         let d0 = i
         if !bare { while i < b.len() && b[i] != ',' { i += 1 } }
-        let ds = trim_ws(text(b[d0..i]))
         let v: f64 = 1.0
-        if ds.ends_with("x") { if parse_num(text(ds[0..ds.len() - 1])) is .Some(q) { v = q } }
-        if ds.ends_with("w") { if parse_num(text(ds[0..ds.len() - 1])) is .Some(q) { v = q / 800.0 } }
-        let c = if v >= 1.0 { v } else { 100.0 - v }
-        if u != "" && c < score { score = c; best = u }
-    }
-    best
-}
+        let ok = u != ""
+        for ds in split_ws(text(b[d0..i])) {
+            if ds == "" { continue }
+            let q: f64 = if parse_num(text(ds[0..ds.len() - 1])) is .Some(n) { n } else { -1.0 }
+            if q < 0.0 { ok = false }
+            else if ds.ends_with("x") { v = q }
+            else if ds.ends_with("w") { if slot < 0.0 { slot = slot_width(sizes, view) }
+                one = true
+                v = if slot > 0.0 { q / slot } else { 1.0e6 } }
+            else if !ds.ends_with("h") { ok = false } }
+        if !ok { continue }
+        if v == 1.0 { one = true }
+        let had: f64 = best.1
+        if best.0 == "" || had < 1.0 && v > had || had > 1.0 && v >= 1.0 && v < had { best = (u.clone(), v) } }
+    // The plain address counts as one more candidate.
+    if !one && plain != "" && best.1 != 1.0 { return (plain.clone(), 1.0) }
+    best }
 
 fn replaced(d: Dom, n: u64) -> RK {
     let g = d.nodes[n].tag
@@ -552,9 +586,14 @@ fn Tree.in_word(t: Tree, x: Styler, p: u64) -> bool {
     false }
 
 fn Tree.text_box(mut t: Tree, mut x: Styler, s: str, n: u64, p: u64, si: u64) {
+    // Blanks written straight in a table or a row are nothing, even between two pieces of a line.
+    if n != NONE && is_blank(s) && x.st[t.b[p].st].disp is .Table | .InlineTable | .RowGroup | .HeadGroup | .FootGroup | .Row { return }
     let v = transform(s, x.st[si].i, !(x.st[si].i.tt == 3 && t.in_word(x, p)))
     let up = p
     let si = si
+    // A line holds the height of what the text would be in.
+    if x.st[si].disp == .Contents && x.st[t.b[p].st].i != x.st[si].i { x.st.push(Style.anon(x.st[si], .Inline))
+        up = t.add(Bx { k: .Inline, st: x.st.len() - 1, node: NONE, anon: true }, p) }
     if x.st[si].i.tcy && x.st[si].i.wm is 1 | 2 && (t.b[p].k == .Inline || !is_blank(v)) {
         let s = Style.anon(x.st[si], .InlineBlock)
         let em = s.i.fs
@@ -651,7 +690,7 @@ fn Tree.pseudo(mut t: Tree, d: Dom, mut x: Styler, mut f: Fonts, n: u64, p: u64,
     let disp = x.st[s].disp
     let b = p
     if disp != .Contents { b = t.add(Bx { k: if disp is .Inline | .Ruby | .RubyText { .Inline } else { .Block }, st: s, node: n, pseudo: true }, p) }
-    if x.st[s].list_item { t.list_marker_at(d, mut x, mut f, s, b, NONE) }
+    if x.st[s].list_item { t.list_marker_at(d, mut x, mut f, s, b, x.pe(n, "$name marker")) }
     t.contents(d, mut x, s, n, b)
 }
 
@@ -792,7 +831,9 @@ fn Tree.first_letter(mut t: Tree, mut x: Styler, p: u64, st0: u64) {
     let a = i
     while i < v.len() && is_punct(v[i]) { i += 1 }
     if i < v.len() { i += 1 }
-    while i < v.len() && (is_mark(v[i]) || joins(v[i - 1], v[i])) { i += 1 }
+    // Both halves of a flag, and all that a sign is joined with.
+    if i > a && i < v.len() && is_flag(v[i - 1]) && is_flag(v[i]) { i += 1 }
+    while i > a && i < v.len() && (is_mark(v[i]) || joins(v[i - 1], v[i]) || v[i] is 0xfe0e | 0xfe0f | 0x20e3 || v[i] >= 0x1f3fb && v[i] <= 0x1f3ff || v[i - 1] == 0x200d && is_emoji(v[i])) { i += 1 }
     while i < v.len() && is_punct(v[i]) { i += 1 }
     let par = t.b[b].parent
     let at: u64 = 0
@@ -820,6 +861,7 @@ fn Tree.first_letter(mut t: Tree, mut x: Styler, p: u64, st0: u64) {
     t.b[b].text = from_scalars(v[i..])
     t.b[par].kids.insert(at, f) catch { _ => {} }
 }
+fn is_flag(u: u32) -> bool { u >= 0x1f1e6 && u <= 0x1f1ff }
 fn is_punct(c: u32) -> bool { in_ranges(PUNCT, c) }
 fn Tree.first_text(t: Tree, x: Styler, p: u64) -> u64 {
     for k in t.b[p].kids {
@@ -957,6 +999,7 @@ fn field(mut t: Tree, mut x: Styler, d: Dom, n: u64, p: u64, v: str) {
     fs_.ellipsis = x.st[s].ellipsis && !has_focus(d, n)
     fs_.ellipsis_str = x.st[s].ellipsis_str.clone()
     if x.st[s].ub == 5 { fs_.ub = 5 }
+    if !area && x.st[s].h.k != .Auto { fs_.i.lh_k = 0 }
     if !area { fs_.i.ws = 1; fs_.i.nowrap = true; fs_.ovx = .Clip; fs_.ovy = .Clip } else { fs_.minh = pct(0.0) }
     x.st.push(move fs_)
     q = x.st.len() - 1
@@ -969,6 +1012,7 @@ fn field(mut t: Tree, mut x: Styler, d: Dom, n: u64, p: u64, v: str) {
             ps.va_len = Len {}
             ps.i.ws = x.st[q].i.ws
             ps.i.nowrap = x.st[q].i.nowrap
+            if !area && x.st[s].h.k != .Auto { ps.i.lh_k = 0 }
             x.st.push(move ps)
             c = x.st.len() - 1 }
         let w = t.add(Bx { k: .Inline, st: c, node: NONE, pseudo: true }, b)
@@ -1029,7 +1073,9 @@ fn oof(t: Tree, x: Styler, b: u64) -> bool { t.b[b].k != .Text && (x.st[t.b[b].s
 
 /// Whitespace-only text that vanishes between blocks, flex items or table parts.
 fn blank_text(t: Tree, x: Styler, b: u64) -> bool { t.b[b].k == .Text && !t.b[b].br && !t.b[b].wbr && is_blank(t.b[b].text) && x.st[t.b[b].st].i.ws != 1 && x.st[t.b[b].st].i.ws != 3 }
-fn blank_any(t: Tree, b: u64) -> bool { t.b[b].k == .Text && !t.b[b].br && !t.b[b].wbr && is_blank(t.b[b].text) }
+/// Text in the box that stands for `display: contents` around it.
+fn bare_text(t: Tree, b: u64) -> bool { t.b[b].k == .Inline && t.b[b].anon && t.b[b].node == NONE && t.b[b].kids.len() == 1 && t.b[t.b[b].kids[0]].k == .Text }
+fn blank_any(t: Tree, b: u64) -> bool { bare_text(t, b) && blank_any(t, t.b[b].kids[0]) || t.b[b].k == .Text && !t.b[b].br && !t.b[b].wbr && is_blank(t.b[b].text) }
 
 fn anon(mut t: Tree, mut x: Styler, p: u64, disp: Disp) -> u64 {
     let s = Style.anon(x.st[t.b[p].st], disp)
@@ -1120,9 +1166,8 @@ fn wrap_runs(mut t: Tree, mut x: Styler, p: u64, wrap: Disp, ok: |Disp| -> bool)
     let cur = NONE
     for i in 0..kids.len() {
         let k = kids[i]
-        if t.b[k].k != .Text && x.st[t.b[k].st].is_abs() { if cur != NONE { t.b[cur].kids.push(k); t.b[k].parent = cur } else { out.push(k) }
-            continue }
-        if t.b[k].k != .Text && ok(disp_of(t, x, k)) { cur = NONE; out.push(k); continue }
+        // One placed on its own is a block, whatever it was: it goes in an anonymous part too.
+        if t.b[k].k != .Text && !x.st[t.b[k].st].is_abs() && ok(disp_of(t, x, k)) { cur = NONE; out.push(k); continue }
         if blank_any(t, k) && (cur == NONE || i + 1 == kids.len() || next_ok(t, x, kids, i, ok)) { continue }
         if cur == NONE { cur = anon(mut t, mut x, p, wrap); out.push(cur) }
         t.b[cur].kids.push(k)
@@ -1132,7 +1177,7 @@ fn wrap_runs(mut t: Tree, mut x: Styler, p: u64, wrap: Disp, ok: |Disp| -> bool)
 }
 fn next_ok(t: Tree, x: Styler, kids: [u64], i: u64, ok: |Disp| -> bool) -> bool {
     for j in i + 1..kids.len() { if blank_any(t, kids[j]) { continue }
-        return t.b[kids[j]].k != .Text && ok(disp_of(t, x, kids[j])) }
+        return t.b[kids[j]].k != .Text && !x.st[t.b[kids[j]].st].is_abs() && ok(disp_of(t, x, kids[j])) }
     true
 }
 
@@ -1161,7 +1206,7 @@ fn fix(mut t: Tree, mut x: Styler, b: u64) {
             let run: Vec<u64> = []
             let i: u64 = 0
             while i <= kids.len() {
-                let txt = i < kids.len() && t.b[kids[i]].k == .Text
+                let txt = i < kids.len() && (t.b[kids[i]].k == .Text || bare_text(t, kids[i]))
                 if txt { run.push(kids[i]); i += 1; continue }
                 let real = false
                 for r in run { if !blank_any(t, r) { real = true } }

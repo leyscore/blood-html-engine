@@ -68,7 +68,8 @@ pub fn Doc.advance(mut o: Doc) -> Vec<str> {
     if o.loaded && !o.todo.all { o.need_sheets()
         o.p.f.want = []
         let pics = o.p.picmap.len()
-        if o.again() { for u in o.p.pic_wants() { want.push(u.clone()) }
+        if o.again() { if o.todo.light { return want }
+            for u in o.p.pic_wants() { want.push(u.clone()) }
             if want.len() > 0 { o.todo.all = true }
             // A picture written in its own address was read just now: its size was not known.
             if want.len() > 0 || o.p.picmap.len() == pics { return want } }
@@ -138,6 +139,7 @@ fn Doc.in_p3(o: Doc) -> bool { let root = o.p.d.find_tag(0, "html")
     root != NONE && o.p.d.attr_or(root, "data-colors", "") == "display-p3" }
 /// Reads the sheets of the browser and of the page, and files their selectors.
 fn Doc.read_sheets(mut o: Doc, mut want: Vec<str>) {
+    o.p.d.view = [o.p.vw, o.p.vh]
     // Pictures that could not be read are still so.
     let dead = std.mem.take(mut o.p.x.sheets.dead)
     o.p.x.sheets = Sheets { vw: o.p.vw, vh: o.p.vh, p3: o.in_p3(), dead: move dead }
@@ -482,7 +484,7 @@ fn Page.add_one(mut p: Page, url: str, data: [u8]) {
                 q.svg = p.docs.len() - 1
                 q.ok = true }
         } else {
-            let im = image.decode(data, image.Caps.default()) catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
+            let im = pictures.decode(data) catch { _ => image.Image { w: 0, h: 0, pixels: [] } }
             if im.w > 0 && im.pixels.len() >= im.w.to_u64() * im.h.to_u64() * 4 {
                 q.w = im.w.to_f64()
                 q.h = im.h.to_f64()

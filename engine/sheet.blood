@@ -38,7 +38,7 @@ pub struct FaceRule { decls: Vec<Decl>, base: str }
 /// `@font-palette-values`, and one name of `@font-feature-values`.
 pub struct PalRule { name: str, decls: Vec<Decl> }
 pub struct FeatVal { fam: str, kind: str, name: str, v: Vec<u32> }
-pub struct PropRule { name: str, inherits: bool, initial: Vec<Tok>, has: bool, syntax: str }
+pub struct PropRule { name: str, inherits: bool, initial: Vec<Tok>, has: bool, syntax: str, key: u64 = 0 }
 pub struct TryRule { name: str, decls: Vec<Decl> }
 
 pub struct Sheets {
@@ -322,6 +322,10 @@ fn at_rule(mut s: Sheets, t: [Tok], at: u64, cx: Ctx, mut trial: Trial) -> u64 {
                     if d.name == "initial-value" { p.initial = clone_toks(d.val); p.has = true }
                     if d.name == "syntax" && d.val.len() > 0 { p.syntax = d.val[0].s.clone() }
                 }
+                p.key = name_key(p.name)
+                // The last one wins.
+                let key = p.key
+                s.props.retain({ (q: PropRule) -> bool => q.key != key })
                 s.props.push(move p)
             }
         }
