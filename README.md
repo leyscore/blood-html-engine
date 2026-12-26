@@ -4,7 +4,7 @@
 
 <!-- film -->
 <p align="center">
-  <a href="https://github.com/leyscore/kalka-engine-blood/blob/main/assets/readme/film.mp4"><img src="assets/readme/film.webp" width="100%" alt="Watch the film with sound, 50 seconds: Kalka Engine, written in Blood"></a>
+  <a href="https://cdn.jsdelivr.net/gh/leyscore/kalka-engine-blood@81e5fb46ff292740750bd00a7567a43b46b3cc25/assets/readme/film.mp4"><img src="assets/readme/film.webp" width="100%" alt="Watch the film with sound, 50 seconds: Kalka Engine, written in Blood"></a>
 </p>
 <!-- /film -->
 
