@@ -115,8 +115,9 @@ example.
 | `engine/shot/` | The command line |
 | `engine/bench/` | Measures how long a page or a change takes |
 
-It is developed on Linux. On a Windows 11 PC and on a Mac mini M4, with the same fonts, its 25,597 test pictures were the
-same as on Linux, pixel for pixel (measured on earlier builds of the same day).
+It is developed on Linux. Its 25,597 test pictures were compared with those made on Linux, with the same fonts. They were the same,
+pixel for pixel, on a Windows 11 PC (build `85087f3`) and on a Mac mini M4 (an earlier build of the same day). The current build has
+only been tried on Linux and, for one picture in six, with Wine: it has not been checked again on a real Windows PC or a Mac.
 
 ## Licence
 
