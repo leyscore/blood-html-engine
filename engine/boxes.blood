@@ -133,6 +133,10 @@ pub struct Bx {
     first: bool = false
     /// Half the legend of a fieldset, above its border.
     legend: f64 = 0.0
+    /// What the legend adds to the top border: boxes placed in the fieldset start under it.
+    legin: f64 = 0.0
+    /// For a cell, what the outer spacing of its table takes from what its paddings in percent refer to.
+    less: f64 = 0.0
     leg: u64 = NONE
     /// Kind of form control, and the size of its content when it sets it (-1: it does not).
     ctl: u8 = 0
@@ -953,7 +957,8 @@ fn field(mut t: Tree, mut x: Styler, d: Dom, n: u64, p: u64, v: str) {
 fn file_input(mut t: Tree, mut x: Styler, d: Dom, n: u64, p: u64) {
     let s = x.of[n]
     let z = x.pe(n, "file-selector-button")
-    if z != NONE { let b = t.add(Bx { k: .Block, st: z, node: n, pseudo: true, ctl: 5 }, p)
+    if z != NONE { if x.st[z].appear && !x.st[z].themed_off { x.st[z].i.lh_k = 0 }
+        let b = t.add(Bx { k: .Block, st: z, node: n, pseudo: true, ctl: 5 }, p)
         t.text_box(mut x, if d.has_attr(n, "multiple") { "Choose Files" } else { "Choose File" }, NONE, b, z) }
     let q = Style { i: x.st[s].i.clone(), disp: .Inline }
     q.margin[3] = px(0.0)

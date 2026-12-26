@@ -488,7 +488,7 @@ fn Page.flex_base(mut p: Page, b: u64, k: u64, col: bool, cw: f64, ch: f64, ai: 
         if base < 0.0 || auto_min { let c = Cs { aw: cw, pw: cw, ph: ch, shrink: true, fw: cross, ah: hh }
             cont = if repl { // Natural height at that width.
                 p.repl_main(k, col, Cs { aw: cw, pw: cw, ph: ch, fw: cross }) } else { p.auto_height(k, c) }
-            if cross < 0.0 && !repl { cross = p.t.b[k].w } }
+            if cross < 0.0 && !repl && !(p.g[k].ratio > 0.0 && spec >= 0.0) { cross = p.t.b[k].w } }
         if base < 0.0 { base = cont } }
     else {
         if repl { cont = p.repl_main(k, col, Cs { aw: cw, pw: cw, ph: ch, fh: if cross >= 0.0 { cross } else { -1.0 } })
@@ -528,7 +528,7 @@ fn Page.flex_base(mut p: Page, b: u64, k: u64, col: bool, cw: f64, ch: f64, ai: 
     if mx.k != .None { let q = if col { if mx.k == .Px { p.len_h(k, mx, cs) } else if mx.k is .MinC | .MaxC | .FitC { p.auto_height(k, Cs { aw: cw, pw: cw, ph: ch, shrink: true, fw: cross }) } else { -1.0 } } else { p.len_w(k, mx, cs) }
         if q >= 0.0 { it.mx = fmax(q, e)
             if auto_min { it.mn = fmin(it.mn, it.mx) } } }
-    if !col && p.g[k].disp is .Table | .InlineTable { p.minmax(k); it.mn = fmax(it.mn, p.t.b[k].mmin) }
+    if !col && p.g[k].disp is .Table | .InlineTable { it.mn = fmax(it.mn, if p.pct_pads(k, cw) > 0.0 { p.table_pads(k).0 } else { p.mm_of(k) }) }
     it.mn = fmax(it.mn, e)
     it.hyp = fmax(fmin(it.base, it.mx), it.mn)
     it

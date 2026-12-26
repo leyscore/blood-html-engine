@@ -513,11 +513,13 @@ fn Page.inline(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, b
     p.lines_h = was
     y }
 fn Page.inline_kept(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by: f64) -> f64 {
-    if !p.fon() { return p.inline_in(b, cw, ch, mut fl, bx, by) }
+    let fend = p.fend
+    if !p.fon() { let r = p.inline_in(b, cw, ch, mut fl, bx, by)
+        p.fend = fend
+        return r }
     let n = fl.v.len()
     let top = fl.top
     let old = p.fcut
-    let fend = p.fend
     p.fcut = [NONE, 0]
     p.fwant = NONE
     let y = p.inline_in(b, cw, ch, mut fl, bx, by)
@@ -718,6 +720,7 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
                             let fw = p.t.b[q.b].w + m[1] + m[3]
                             let clr = p.g[q.b].clear != 0 && fl.clear_y(p.g[q.b].clear) > by + y
                             if later.len() == 0 && (!any || ceil64(w_ns + fw) <= avail + 0.0157 && !clr && fl.top <= by + y + 0.001) {
+                                if p.fon() { let _ = p.opened(by + y) }
                                 p.place_float(q.b, mut fl, by + y, bx, bx + cw, ch, bx - ox, by - oy)
                                 p.t.b[q.b].skip = true
                                 room = line_room(fl, by, bx, y, want, cw)
@@ -847,7 +850,8 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
                 t_a = match p.x.st[s].i.tb_over { 1 => fm.cap, 2 => fm.ex, _ => fm.asc }
                 if i < c.steps.len() { t_d = if p.x.st[s].i.tb_under == 1 { 0.0 } else { fm.desc } } }
         }
-        for q in later { p.place_float(q, mut fl, by + y, bx, bx + cw, ch, bx - ox, by - oy); p.t.b[q].skip = true }
+        for q in later { if p.fon() { let _ = p.opened(by + y) }
+            p.place_float(q, mut fl, by + y, bx, bx + cw, ch, bx - ox, by - oy); p.t.b[q].skip = true }
         if forced { // `clear` on a line break.
             let q = c.steps[i - 1].b
             if p.t.b[q].br { let cl = p.x.st[p.t.b[q].st].clear
@@ -941,7 +945,7 @@ fn Page.words_of(p: Page, c: Ifc, i: u64, from: u64, end: u64, cw: f64) -> Words
     r }
 /// Better ends for the last lines of a paragraph that ends at step `end`, when its last line is one short word (`text-wrap: pretty`);
 /// with `bal`, better ends for all the lines of a paragraph of six lines at most (`text-wrap: balance`, which leaves what follows a forced break alone).
-/// Like Chromium: the least sum of squares of the room left, the last line not counted for `pretty`, and two words at least on the last line when they fit. The first end comes last.
+/// Like Chromium: the least sum of squares of the room left, the last line not counted for `pretty`, and a single word on the last line as bad as 100 px of room. The first end comes last.
 fn Page.fair_ends(p: Page, c: Ifc, marks: Vec<Mark>, end: u64, cw: f64, bal: bool) -> Vec<(u64, u64)> {
     let none: Vec<(u64, u64)> = []
     if marks.len() < 2 || bal && marks.len() > 6 { return none }
@@ -957,7 +961,9 @@ fn Page.fair_ends(p: Page, c: Ifc, marks: Vec<Mark>, end: u64, cw: f64, bal: boo
     let a1 = v.a1.clone()
     let rim = v.rim.clone()
     let n = at.len()
-    if n < 4 || !bal && (at[n - 1].1 != marks[marks.len() - 1].c || a1[n - 1] - a0[n - 1] >= cw / 3.0) { return none }
+    let few = n
+    if bal { for k in 0..end { if c.steps[k].k == 3 { few += 1 } } }
+    if few < 4 || !bal && (at[n - 1].1 != marks[marks.len() - 1].c || a1[n - 1] - a0[n - 1] >= cw / 3.0) { return none }
     // Least cost of `e` words on `l` lines, at l * (n + 1) + e; lines past the last one known have its room.
     let most = marks.len() - m + 2
     let cost: Vec<f64> = Vec.filled<f64>((most + 1) * (n + 1), -1.0)
@@ -970,7 +976,7 @@ fn Page.fair_ends(p: Page, c: Ifc, marks: Vec<Mark>, end: u64, cw: f64, bal: boo
             for e in s + 1..n + 1 { let left = room - (a1[e - 1] - a0[s])
                 if left < -0.0157 && (bal || e - s > 1) { break }
                 left += rim[e - 1]
-                let v = was + (if e == n && !bal { 0.0 } else { left * left }) + (if e == n && e - s == 1 { 1.0e9 } else { 0.0 })
+                let v = was + (if e == n && !bal { 0.0 } else { left * left }) + (if e == n && e - s == 1 { 10000.0 } else { 0.0 })
                 let k = (l + 1) * (n + 1) + e
                 // Of two equal ways, the one with the longer lines first.
                 if cost[k] < 0.0 || v < cost[k] + 0.001 { cost[k] = v
@@ -1106,7 +1112,9 @@ fn Page.atomic_ad(p: Page, k: u64) -> (f64, f64) {
         return (h + m[0], m[2]) }
     if p.t.b[k].k == .Repl && p.t.b[k].rk == .Color && !mid { // It stands on the bottom of its swatch.
         let e = p.t.b[k].bor[0] + p.t.b[k].pad[0]
-        let a = e + fmax(h - e - p.t.b[k].bor[2] - p.t.b[k].pad[2] - 4.0, 6.0)
+        let c = h - e - p.t.b[k].bor[2] - p.t.b[k].pad[2]
+        let z = fmax(c, 8.0)
+        let a = e + (c - z) / 2.0 + fmax(z - 4.0, 6.0)
         return (a + m[0], h - a + m[2]) }
     if p.t.b[k].k == .Repl || p.t.b[k].ctl == 10 || clip || bl <= NOBASE || (p.g[k].cont & 4) != 0 {
         if mid { let t = h + m[0] + m[2]
@@ -1807,11 +1815,14 @@ fn Page.inline_mm(mut p: Page, b: u64) -> (f64, f64) {
                         seg = 0.0; ink = 0.0; from = pos; some_ = false }
                     let a = c.adv[j]
                     if a < 0.0 { a = p.tab_adv(st, s, cur + p.t.b[b].tabx) }
+                    // A space right after `wbr` is lost when the line ends there.
+                    let gone = c.csp[j] && c.brk[j] == 1 && j > 0 && c.t[j - 1] == 0x200b
                     if lean != 0.0 { cur -= lean
                         if c.brk[j] == 0 { seg -= lean }
                         lean = 0.0 }
                     cur += a
                     pos += a
+                    if gone { from = pos }
                     // The space of a marker with nothing after it.
                     let mk = c.t[j] == 32 && p.t.b[p.t.b[q.b].parent].marker && !p.t.b[b].marker
                     if !(mk || c.csp[j] || p.x.st[st].i.ws == 1 && c.t[j] is 32 | 9 && !p.x.st[st].i.nowrap) { end = pos; some_ = true }

@@ -110,6 +110,11 @@ fn Page.vie(p: Page, mut e: CB, k: u64, i: u64, wm: u8, rank: u8) {
     if bs == .None || w <= 0.0 { return }
     if w > e.w || w == e.w && style_rank(bs) < style_rank(e.s) { e = CB { w, s: bs, c: p.x.st[s].col(p.x.st[s].bc[j]), rank } }
 }
+/// Whether a side of a box has a border style, whatever its width.
+fn Page.edged(p: Page, k: u64) -> bool { if k == NONE { return false }
+    let s = p.t.b[k].st
+    for i in 0..4 { if p.x.st[s].bs[i] != .None { return true } }
+    false }
 fn Page.collapse_borders(mut p: Page, b: u64, mut t: Tab) {
     let wm = p.wm(b)
     let nr = t.rows.len()
@@ -158,16 +163,27 @@ fn Page.collapse_borders(mut p: Page, b: u64, mut t: Tab) {
             if c == 0 { p.vie(mut e, b, l, wm, 5) }
             if c == nc { p.vie(mut e, b, z, wm, 5) }
             t.ev[r * (nc + 1) + c] = e } }
+    // Like Chromium, whose list of edges stops at the last column that has a border style: past it, a row reads the start of the next one.
+    let hw: Vec<f64> = t.eh.map({ q => q.w })
+    let vw: Vec<f64> = t.ev.map({ q => q.w })
+    let last: u64 = if p.edged(b) || t.rows.any({ k => p.edged(k) }) || t.secs.any({ q => p.edged(q.b) }) { nc } else { 0 }
+    for c in 0..nc { if p.edged(t.cols[c]) || p.edged(t.grps[c]) { last = umax(last, c + 1) } }
+    if last < nc { for q in t.cells { if p.edged(q.k) { last = umax(last, q.c + q.cs) } } }
+    if last > 0 && last < nc { for r in 0..nr + 1 { for c in last..nc + 1 { let q = r + c / (last + 1)
+                let g = c % (last + 1)
+                if c < nc { hw[r * nc + c] = if q <= nr && g < last { t.eh[q * nc + g].w } else { 0.0 } }
+                if r < nr && c > last { vw[r * (nc + 1) + c] = if q < nr { t.ev[q * (nc + 1) + g].w } else { 0.0 } } } } }
     // Each cell gets half of the widest border along its sides, and so does the table.
     for q in t.cells { let w: [f64; 4] = [0.0; 4]
-        for c in q.c..q.c + q.cs { w[0] = fmax(w[0], t.eh[q.r * nc + c].w); w[2] = fmax(w[2], t.eh[(q.r + q.rs) * nc + c].w) }
-        for r in q.r..q.r + q.rs { w[l] = fmax(w[l], t.ev[r * (nc + 1) + q.c].w); w[z] = fmax(w[z], t.ev[r * (nc + 1) + q.c + q.cs].w) }
+        for c in q.c..q.c + q.cs { w[0] = fmax(w[0], hw[q.r * nc + c]); w[2] = fmax(w[2], hw[(q.r + q.rs) * nc + c]) }
+        for r in q.r..q.r + q.rs { w[l] = fmax(w[l], vw[r * (nc + 1) + q.c]); w[z] = fmax(w[z], vw[r * (nc + 1) + q.c + q.cs]) }
+        if last > 0 && q.c > last { w = [0.0; 4] }
         for i in 0..4 { w[i] = w[i] / 2.0 }
         p.g[q.k].b = w
         p.t.b[q.k].nob = true }
     let w: [f64; 4] = [0.0; 4]
-    for c in 0..nc { w[0] = fmax(w[0], t.eh[c].w); w[2] = fmax(w[2], t.eh[nr * nc + c].w) }
-    for r in 0..nr { w[l] = fmax(w[l], t.ev[r * (nc + 1)].w); w[z] = fmax(w[z], t.ev[r * (nc + 1) + nc].w) }
+    for c in 0..nc { w[0] = fmax(w[0], hw[c]); w[2] = fmax(w[2], hw[nr * nc + c]) }
+    for r in 0..nr { w[l] = fmax(w[l], vw[r * (nc + 1)]); w[z] = fmax(w[z], vw[r * (nc + 1) + nc]) }
     for i in 0..4 { w[i] = w[i] / 2.0 }
     p.g[b].b = w
     t.around = w
@@ -188,7 +204,7 @@ fn Page.col_cons(mut p: Page, b: u64, ti: u64, fixed: bool) -> Vec<Kc> {
         let q = Kc { own: p.tabs[ti].own[c] }
         if k == NONE || p.g[k].w.is_auto() && g != NONE { k = g }
         if k != NONE { let w = p.g[k].w
-            if w.k == .Px && !w.mixed() { if w.has_pct() { q.pct = fmax(w.pct_of(), 0.0) } else { q.mx = fmax(w.t[0], 0.0)
+            if w.k == .Px && !w.mixed() && !(w.has_pct() && w.pct_of() < 1.0e-6) { if w.has_pct() { q.pct = fmax(w.pct_of(), 0.0) } else { q.mx = fmax(w.t[0], 0.0)
                     q.fix = true
                     if fixed { q.mn = q.mx } } }
             let m = p.g[k].minw
@@ -209,7 +225,7 @@ fn Page.col_cons(mut p: Page, b: u64, ti: u64, fixed: bool) -> Vec<Kc> {
         let x = p.g[k].maxw
         let lim: f64 = if x.k == .Px && !x.has_pct() { p.len_w(k, x, cs0) } else { 1.0e18 }
         e.mn = fmin(e.mn, lim)
-        if w.mixed() { }
+        if w.mixed() || w.has_pct() && w.pct_of() < 1.0e-6 { }
         else if w.k == .Px && w.has_pct() { e.pct = fmax(w.pct_of(), 0.0)
             if fixed && !p.g[k].bb { e.pp = p.t.b[k].ew() } }
         else if w.k == .Px { let z = p.len_w(k, w, cs0)
@@ -249,7 +265,10 @@ fn Page.col_cons(mut p: Page, b: u64, ti: u64, fixed: bool) -> Vec<Kc> {
             let left = q.1.pct - sum
             if left > 0.0 && m > 0.0 { for c in a..e { if v[c].pct < 0.0 && v[c].own { v[c].pct = if mx > 0.0 { left * v[c].mx / mx } else { left / m } } } } }
         let lo = spread_cols(v, a, e, fmax(q.1.mn - gap, 0.0), q.1.fix)
-        let hi = spread_cols(v, a, e, fmax(q.1.mx - gap, 0.0), q.1.fix)
+        // Columns that all have a set width do not grow for the wish of a cell across them.
+        let set = !q.1.fix
+        for c in a..e { if v[c].own && (!v[c].fix || v[c].pct >= 0.0) { set = false } }
+        let hi = if set { lo.clone() } else { spread_cols(v, a, e, fmax(q.1.mx - gap, 0.0), q.1.fix) }
         for c in a..e { v[c].mn = fmax(v[c].mn, lo[c - a]); v[c].mx = fmax(v[c].mn, fmax(v[c].mx, hi[c - a])) } }
     let tot: f64 = 0.0
     for i in 0..nc { if v[i].pct >= 0.0 { v[i].pct = fmin(v[i].pct, fmax(100.0 - tot, 0.0))
@@ -362,8 +381,10 @@ fn Page.table_bare(mut p: Page, b: u64) -> (f64, f64) {
     let est: f64 = 0.0
     for q in v { lo += q.mn; hi += q.mx
         if q.pct >= 0.0 { pc += q.pct
-            if q.pct > 0.0 { est = fmax(est, if p.g[b].w.k is .MaxC { 0.0 } else { lu(q.mx * 100.0 / q.pct) }) } } else { rest += q.mx } }
-    if pc > 0.0 && !(p.g[b].w.k is .MaxC) { if pc < 100.0 { est = fmax(est, lu(rest * 100.0 / (100.0 - pc))) } else if rest > 0.0 && !p.is_item(b) { est = 1.0e6 }
+            if q.pct > 0.0 { est = fmax(est, if p.g[b].w.k is .MaxC { 0.0 } else { lu(q.mx * 100.0 / q.pct) }) }
+            // Nothing left for it: no width is enough.
+            else if q.mx > 0.0 && !(p.g[b].w.k is .MaxC) { est = 1.0e6 } } else { rest += q.mx } }
+    if pc > 0.0 && !(p.g[b].w.k is .MaxC) && !p.is_item(b) { if pc < 100.0 { est = fmax(est, lu(rest * 100.0 / (100.0 - pc))) } else if rest > 0.0 { est = 1.0e6 }
         hi = fmax(hi, fmin(est, 1.0e6)) }
     lo += g
     hi += g
@@ -470,6 +491,7 @@ fn Page.table(mut p: Page, b: u64, cs: Cs) {
     let gaps = p.tab_gaps(ti)
     let lo = gaps + ew
     for q in v { lo += q.mn }
+    if v.len() == 0 && !p.g[b].w.is_auto() { lo += 2.0 * p.tabs[ti].hs }
     let w = fmax(fmax(if v.len() == 0 && cs.fw < 0.0 && p.g[b].w.is_auto() && !(p.g[b].ratio > 0.0 && p.def_h(b, cs) >= 0.0) { p.clamp_w(b, 0.0, cs) } else { p.width_of(b, cs) }, lo), p.cap_min(ti))
     let grid = w - ew
     let sz = if fixed { fixed_cols(v, fmax(grid - gaps, 0.0)) } else { spread_cols(v, 0, v.len(), fmax(grid - gaps, 0.0), false) }
@@ -517,6 +539,7 @@ fn Page.table(mut p: Page, b: u64, cs: Cs) {
         let cwid = xs[last] + sz[last] - xs[q.c]
         wid.push(fmax(cwid, 0.0))
         let c = Cs { aw: cwid, pw: grid, ph: -1.0, fw: fmax(cwid, 0.0) }
+        p.t.b[k].less = 2.0 * hs
         p.edges(k, grid)
         let n = p.auto_height(k, c)
         let l = p.g[k].h
@@ -655,6 +678,7 @@ fn Page.table(mut p: Page, b: u64, cs: Cs) {
         if q.r + 1 == nr && end <= NOBASE && (up[q.r] > 0.0 || p.t.b[k].last > NOBASE) { end = oy + ys[q.r] + (if up[q.r] > 0.0 { up[q.r] } else { p.t.b[k].last }) }
         if q.r == 0 && up[0] <= 0.0 && p.t.b[k].base <= NOBASE && q.rs == 1 { edge = fmax(edge, low) }
         if q.r == 0 && p.t.b[b].base <= NOBASE && (up[0] > 0.0 || p.t.b[k].base > NOBASE) { p.t.b[b].base = oy + ys[0] + (if up[0] > 0.0 { up[0] } else if p.t.b[k].base > NOBASE { p.t.b[k].base } else { low }) } }
+    if nc == 0 && p.fon() { p.ftall(0.0, eh); p.ffirst(0.0, eh) }
     // A first row without cells still has a line: its top.
     if nr > 0 && !cells.any({ q => q.r == 0 }) { p.t.b[b].base = oy + ys[0] }
     if p.t.b[b].base <= NOBASE && edge > 0.0 { p.t.b[b].base = oy + ys[0] + edge }

@@ -92,7 +92,7 @@ pub fn pres_hints(d: Dom, n: u64) -> Vec<Decl> {
     if d.has_attr(n, "hidden") && d.nodes[n].tag != "embed" { if lower(d.attr_or(n, "hidden", "")) != "until-found" { o.push(dcl("display", "none")) } else { o.push(dcl("content-visibility", "hidden")) } }
     let g = d.nodes[n].tag.clone()
     let cell = g == "td" || g == "th"
-    if (g is "table" | "td" | "th" | "col" | "colgroup" | "tr" | "tbody" | "thead" | "tfoot" | "img" | "video" | "canvas" | "iframe" | "embed" | "object" | "hr" | "input" | "marquee" | "source" | "picture") {
+    if (g is "table" | "td" | "th" | "col" | "colgroup" | "tr" | "tbody" | "thead" | "tfoot" | "img" | "video" | "iframe" | "embed" | "object" | "hr" | "input" | "marquee" | "source" | "picture") {
         let hasw = !(g == "input" && lower(d.attr_or(n, "type", "")) != "image") && !(g is "tr" | "tbody" | "thead" | "tfoot" | "colgroup")
         let q = n
         if g == "img" { let p = d.nodes[n].parent
@@ -101,7 +101,7 @@ pub fn pres_hints(d: Dom, n: u64) -> Vec<Decl> {
             if k == "width" && !hasw || k == "height" && g == "input" && !hasw || k == "height" && g == "col" { continue }
             let src = if d.has_attr(q, k) { q } else { n }
             if d.has_attr(src, k) { if dim_attr(d.attr_or(src, k, "")) is .Some(v) { if !((cell || g == "table") && v == "0px") { o.push(dcl(k, v)) } } } }
-        if (g is "img" | "video" | "canvas" | "input" | "iframe") && g != "iframe" { let a = dim_attr(d.attr_or(q, "width", d.attr_or(n, "width", "")))
+        if (g is "img" | "video" | "input" | "iframe") && g != "iframe" { let a = dim_attr(d.attr_or(q, "width", d.attr_or(n, "width", "")))
             let b = dim_attr(d.attr_or(q, "height", d.attr_or(n, "height", "")))
             if a is .Some(x) { if b is .Some(y) { if !x.ends_with("%") && !y.ends_with("%") && hasw { o.push(dcl("aspect-ratio", "auto ${text(x[0..x.len() - 2])} / ${text(y[0..y.len() - 2])}")) } } } }
     }

@@ -142,6 +142,9 @@ fn sub_names(t: Tracks, n: u64) -> Vec<Vec<str>> { let v: Vec<Vec<str>> = []
 fn Page.wide_lim(mut p: Page, b: u64) -> (f64, bool) { let g = p.g[b]
     let cs = Cs { aw: -1.0, pw: -1.0, ph: -1.0 }
     if g.maxw.k == .Px && !g.maxw.has_pct() { return (p.len_w(b, g.maxw, cs) - p.t.b[b].ew(), false) }
+    // A box out of the flow is sized once its containing block is known.
+    if g.maxw.k == .Px && g.pos is .Absolute | .Fixed { let w = p.cb_of(b).3
+        return (p.len_w(b, g.maxw, Cs { aw: -1.0, pw: w, ph: -1.0 }) - p.t.b[b].ew(), false) }
     let v: f64 = -1.0
     if g.minw.k == .Px && !g.minw.has_pct() { v = p.len_w(b, g.minw, cs) }
     if g.ratio > 0.0 && g.minh.k == .Px && !g.minh.has_pct() { v = fmax(v, p.ratio_w(b, p.len_h(b, g.minh, cs))) }
@@ -795,6 +798,8 @@ fn Page.item_cs(mut p: Page, k: u64, aw: f64, ah: f64, ji: Al, ai: Al) -> Cs {
 }
 
 fn Page.grid(mut p: Page, b: u64, cw: f64, ch: f64, cs: Cs) -> f64 {
+    // What stands under the box and stays with its last row.
+    let fend = p.fend
     let s = p.t.b[b].st
     let e = p.t.b[b].eh()
     let ox = p.t.b[b].bor[3] + p.t.b[b].pad[3]
@@ -949,11 +954,21 @@ fn Page.grid(mut p: Page, b: u64, cw: f64, ch: f64, cs: Cs) -> f64 {
     if its.len() > 0 || p.fon() && rt.len() > 1 { let y2: Vec<f64> = []
         let h2: Vec<f64> = []
         for r in 0..rt.len() { y2.push(oy + ys[r]); h2.push(rt[r].base) }
+        p.fend = fend
         let more = p.frag_rows(mut y2, mut h2, mut its, true)
+        p.fend = fend
         if p.x.st[s].rows.sub { p.lost_b = b; p.lost_h = more }
         for q in its { p.t.b[q.k].y = y2[q.r0] + q.off }
         for r in 0..rt.len() { ys[r] = y2[r] - oy; rt[r].base = h2[r] }
-        content = fmax(content + more, 0.0) }
+        content = fmax(content + more, 0.0)
+        // A margin under the last items goes past the end of the column, not to the next one.
+        if ch < 0.0 && p.fon() { let low: f64 = 0.0
+            let rim: f64 = 0.0
+            for q in its { let y = p.t.b[q.k].y + p.t.b[q.k].h
+                low = fmax(low, y)
+                rim = fmax(rim, y + q.tail) }
+            let z = p.fat(low - 0.01)
+            if low > 0.0 && z.1 < 1.0e8 && oy + content > z.1 + 0.004 && oy + content <= rim + 0.004 { content = z.1 - oy } } }
     p.t.b[b].segs = []
     if p.has_rules(b) { // Collapsed tracks have no gap of their own.
         let mc: Vec<u64> = []

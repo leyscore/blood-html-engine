@@ -105,6 +105,17 @@ fn Page.fshort(mut p: Page, y: f64, v: f64) { let n = p.fr.len() - 1
     let i = p.fr[n].sec(p.fr[n].off + y)
     while p.fr[n].short.len() <= i { p.fr[n].short.push(1.0e9) }
     if v > 0.001 && v < p.fr[n].short[i] { p.fr[n].short[i] = v } }
+/// Something at the top of the section has been laid out, even if there is nothing to see: a break may come after it. Returns what was noted before.
+fn Page.opened(mut p: Page, y: f64) -> f64 { let n = p.fr.len() - 1
+    let i = p.fr[n].sec(p.fr[n].off + y)
+    while p.fr[n].first.len() <= i { p.fr[n].first.push(1.0e9) }
+    let old = p.fr[n].first[i]
+    p.fr[n].first[i] = fmin(old, p.fr[n].starts[i])
+    old }
+fn Page.unopen(mut p: Page, y: f64, v: f64) { let n = p.fr.len() - 1
+    let i = p.fr[n].sec(p.fr[n].off + y)
+    p.fr[n].first[i] = v
+    while p.fr[n].first.len() > 0 && p.fr[n].first[p.fr[n].first.len() - 1] > 0.9e9 { let _ = p.fr[n].first.try_pop() } }
 /// What stands at `y` is the first thing to see in its section: columns that balance take in the room above it too.
 fn Page.ffirst(mut p: Page, y: f64, h: f64) { let n = p.fr.len() - 1
     let t = p.fr[n].off + y
@@ -113,7 +124,7 @@ fn Page.ffirst(mut p: Page, y: f64, h: f64) { let n = p.fr.len() - 1
     if t > p.fr[n].first[i] + 0.004 { return }
     p.fr[n].first[i] = t
     let s = p.fr[n].starts[i]
-    if t > s + 0.004 && !p.fshut && fabs(p.fat(y).0 + p.fr[n].off - s) <= 0.004 { p.ftall(y, t - s + h) } }
+    if t > s + 0.004 && !p.fshut && !(n > 0 && p.fr[n - 1].on) && fabs(p.fat(y).0 + p.fr[n].off - s) <= 0.004 { p.ftall(y, t - s + h) } }
 fn Page.ftall(mut p: Page, y: f64, v: f64) { let n = p.fr.len() - 1
     let i = p.fr[n].sec(p.fr[n].off + y)
     while p.fr[n].tall.len() <= i { p.fr[n].tall.push(0.0) }
@@ -514,7 +525,8 @@ fn Page.columns(mut p: Page, b: u64, cw: f64, ch: f64) -> f64 {
     let y: f64 = 0.0
     for i in 0..ns {
         // What never breaks in here does not either further out.
-        if p.fon() && i < f.solid.len() { p.ftall(oy + y, f.solid[i]) }
+        if p.fon() && i < f.solid.len() { p.ftall(oy + y, f.solid[i])
+            if i == 0 { p.ffirst(oy + y, f.solid[i]) } }
         if i < f.starts.len() && hs[i].len() > 0 { let a = f.starts[i]
             let end = i + 1 >= f.starts.len()
             let z = if end { tot } else { f.starts[i + 1] }
@@ -767,7 +779,8 @@ fn Page.frag_rows(mut p: Page, mut ys: Vec<f64>, mut hs: Vec<f64>, mut its: Vec<
                 let yy = y + q.off
                 let low = if r + 1 == n && fend > 0.0 && (q.whole || mono) && q.h + fend <= z.1 - z.0 || q.cell && r + 1 == n && (r > 0 || p.fmay(y)) { fend } else { 0.0 }
                 let cross = yy + q.h + low > z.1 + 0.004 || q.cell && z.1 < 1.0e8 && (yy + p.lowest(q.k) > z.1 + 0.004 || p.any_forced(q.k))
-                if q.cell && !cross && !q.dirty && !q.stale && z.1 < 1.0e8 { continue }
+                if q.cell && !cross && !q.dirty && !q.stale && z.1 < 1.0e8 { if r == 0 { if q.r1 == 1 && p.whole_text(q.k) { p.ffirst(yy, q.h + (if n == 1 { fend } else { 0.0 })) } else { let _ = p.opened(yy) } }
+                    continue }
                 its[i].dirty = true
                 let c = q.cs
                 // The size it was given counts for the start only: it grows with what it holds.
@@ -816,7 +829,7 @@ fn Page.frag_rows(mut p: Page, mut ys: Vec<f64>, mut hs: Vec<f64>, mut its: Vec<
                 let nh = p.t.b[q.k].h
                 if q.flex == 2 && r + 1 == n && fend > 0.0 && q.mb > 0.0 && nh + fend + q.mb <= z.1 - z.0 && (r > 0 || y > 0.004) { under = fend + q.mb }
                 if q.grow && !q.cell && p.x.st[p.t.b[q.k].st].break_in == 1 { nh = fmax(nh, q.h) }
-                if ((q.solo || q.flex == 1) && q.off > 0.004 || q.flex == 1 && r == 0 && !may0 && yy > z.0 + 0.004) && z.1 < 1.0e8 && z.1 > yy - q.off + 0.004 && (q.solo || yy < z.1 - 0.004) && (p.fearly() || (mono || p.x.st[p.t.b[q.k].st].break_in == 1) && yy + nh > z.1 + 0.004) { // Its margin leaves room above: it goes to the next column alone.
+                if ((q.solo || q.flex == 1) && q.off > 0.004 || q.flex == 1 && r == 0 && !may0 && yy > z.0 + 0.004) && z.1 < 1.0e8 && z.1 > yy - q.off + 0.004 && (q.solo || yy < z.1 - 0.004) && (p.fearly() && (q.solo || q.off > 0.004) || (mono || p.x.st[p.t.b[q.k].st].break_in == 1) && yy + nh > z.1 + 0.004) { // Its margin leaves room above: it goes to the next column alone.
                     p.fshort(y, yy + nh - z.1)
                     yy = p.fnx(z.1)
                     its[i].off = yy - y
@@ -831,7 +844,9 @@ fn Page.frag_rows(mut p: Page, mut ys: Vec<f64>, mut hs: Vec<f64>, mut its: Vec<
                     its[i].h = nh
                     if q.r1 == r + 1 && !(q.hold && q.off + q.nat + q.tail > tall[r] + 0.004) { h = fmax(h, q.off + nh + q.tail) }
                     continue }
-                if mono { p.ftall(y, q.off + nh) } else if p.t.b[q.k].kids.len() == 0 { p.ftall(y, q.off + p.t.b[q.k].eh())
+                if mono { p.ftall(y, q.off + nh); p.ffirst(yy, nh) }
+                else if r == 0 && (q.cell || q.flex == 3 && n == 1) && q.r1 == 1 && p.whole_text(q.k) { p.ffirst(yy, (if q.cell { q.h } else { nh }) + (if n == 1 { fend } else { 0.0 })) }
+                else if p.t.b[q.k].kids.len() == 0 && !p.t.b[q.k].inl { p.ftall(y, q.off + p.t.b[q.k].eh())
                     p.ffirst(y, q.off + p.t.b[q.k].eh()) }
                 if r == 0 && p.x.st[p.t.b[q.k].st].break_in == 1 { soft = true }
                 // The box goes whole to the next column when the first item of a row falls out of it, or when a margin under an item does.
@@ -839,8 +854,11 @@ fn Page.frag_rows(mut p: Page, mut ys: Vec<f64>, mut hs: Vec<f64>, mut its: Vec<
                     if (q.flex == 1 && r == 0 && !q.solo && q.off < 0.004 && y <= z.0 + 0.004 && top.1 < z.0 + 0.004 && p.fmay0(0.0, was_may) || q.mb > 0.0 && (q.flex == 1 || fend <= 0.0) && top.0 == z.0 && top.0 < -0.004 && yy + nh <= z.1 + 0.004 && yy + nh + q.mb > z.1 + 0.004) { first_early = true } }
                 // Only what stands under it does not fit.
                 if q.flex == 1 && y + need > z.1 + 0.004 { under = 0.0 }
-                if under > 0.0 && yy + nh <= z.1 + 0.004 && !may0 && !q.cell { under = if q.flex == 2 && q.mb > 0.0 { under } else { 0.0 } }
+                if under > 0.0 && yy + nh <= z.1 + 0.004 && !may0 && !q.cell { under = if q.flex == 2 && (q.mb > 0.0 || p.whole_text(q.k)) { under } else { 0.0 } }
                 its[i].over = 0.0
+                let whole = !p.t.b[q.k].inl && nh <= q.h + 0.004
+                // With nothing above to break after, better part its lines than leave the edges of the box alone.
+                let early = p.fearly() && (may0 || !q.cell && q.flex != 1 || whole)
                 if q.cell && z.1 < 1.0e8 { let eb = p.t.b[q.k].bor[2] + p.t.b[q.k].pad[2]
                     let e0 = yy + nh - eb
                     let ze = p.fat(e0 - 0.01)
@@ -848,11 +866,11 @@ fn Page.frag_rows(mut p: Page, mut ys: Vec<f64>, mut hs: Vec<f64>, mut its: Vec<
                     if eb > 0.0 && ze.1 < 1.0e8 && e0 + eb > ze.1 + 0.004 && nh > eb + 0.004 { its[i].over = e0 + eb - ze.1
                         p.torn = true
                         nh = ze.1 - yy
-                        if ze.0 == z.0 && y > z.0 + 0.004 { push = true
+                        if ze.0 == z.0 && (may0 || whole) && y > z.0 + 0.004 { push = true
                             p.fshort(y, its[i].over) } }
                     else if ze.0 == z.0 && fend > 0.0 && r + 1 == n && may0 && y > z.0 + 0.004 && yy + nh + fend > z.1 + 0.004 { push = true
                         p.fshort(y, yy + nh + fend - z.1) } }
-                if p.fearly() || (mono || q.whole || p.x.st[p.t.b[q.k].st].break_in == 1 || under > 0.0 && ((p.t.b[q.k].kids.len() == 0 || q.flex == 2 && q.mb > 0.0) && !q.cell && yy + nh <= z.1 + 0.004)) && yy + nh + under > z.1 + 0.004 { push = true
+                if early || (mono || q.whole || p.x.st[p.t.b[q.k].st].break_in == 1 || under > 0.0 && ((p.t.b[q.k].kids.len() == 0 && !p.t.b[q.k].inl || q.flex == 2 && (q.mb > 0.0 || p.whole_text(q.k))) && !q.cell && yy + nh <= z.1 + 0.004)) && yy + nh + under > z.1 + 0.004 { push = true
                     if q.flex == 3 && r == 0 && yy + nh <= z.1 + 0.004 && !p.fearly() && p.fat(0.0).0 == z.0 && p.fat(0.0).0 < -0.004 { first_early = true }
                     p.fshort(y, yy + nh - z.1) }
                 p.set_early(false)
@@ -919,6 +937,10 @@ fn Page.frag_rows(mut p: Page, mut ys: Vec<f64>, mut hs: Vec<f64>, mut its: Vec<
     p.set_early(first_early)
     shift
 }
+
+/// Whether box `b` holds nothing but a few lines that stay together.
+fn Page.whole_text(p: Page, b: u64) -> bool { let s = p.t.b[b].st
+    p.t.b[b].inl && p.t.b[b].lines.len() > 0 && p.t.b[b].lines.len().to_f64() <= p.x.st[s].i.orphans }
 
 /// How far down the boxes inside `b` go.
 fn Page.lowest(p: Page, b: u64) -> f64 { let m = p.t.b[b].h

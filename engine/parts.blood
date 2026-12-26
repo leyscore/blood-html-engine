@@ -12,7 +12,8 @@ fn tame(mut s: Style, d: Dom, n: u64) {
         if s.appear { s.i.lh_k = 0 }
         return }
     let ty = lower(d.attr_or(n, "type", "text"))
-    if ty is "button" | "submit" | "reset" { s.i.lh_k = 0; return }
+    if ty is "button" | "submit" | "reset" { if s.appear && !s.themed_off { s.i.lh_k = 0 }
+        return }
     if (ty is "checkbox" | "radio") && s.appear { for i in 0..4 { s.pad[i] = px(0.0)
             s.bs[i] = .None }
         for i in 0..8 { s.rad[i] = if ty is "radio" { pct(0.5) } else { px(0.0) } } }

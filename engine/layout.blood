@@ -329,7 +329,8 @@ fn Page.margins(p: Page, b: u64, pw: f64) -> [f64; 4] {
 }
 fn Page.edges(mut p: Page, b: u64, pw: f64) {
     let q = fmax(pw, 0.0)
-    for i in 0..4 { p.t.b[b].pad[i] = fmax(lu(p.g[b].p[i].at(q)), 0.0) }
+    let across = fmax(q - p.t.b[b].less, 0.0)
+    for i in 0..4 { p.t.b[b].pad[i] = fmax(lu(p.g[b].p[i].at(if i % 2 == 0 { q } else { across })), 0.0) }
     p.t.b[b].bor = p.g[b].b
     p.t.b[b].mar = p.margins(b, pw)
 }
@@ -451,7 +452,7 @@ fn Page.width_in(mut p: Page, b: u64, cs: Cs) -> f64 {
         let h = if p.g[b].ratio > 0.0 { p.def_h(b, cs) } else { -1.0 }
         if h >= 0.0 { w = p.ratio_w(b, h)
             // The content still sets a floor unless the box scrolls.
-            if p.g[b].minw.is_auto() && !p.g[b].scrollx && !p.g[b].scrolly { p.minmax_raw(b); w = fmax(l.pass(w, p.t.b[b].ew(), p.g[b].bb), fmin(p.g[b].minw.pass(p.t.b[b].mmin, p.t.b[b].ew(), p.g[b].bb), if p.g[b].maxw.k == .None { 1e9 } else { p.len_w(b, p.g[b].maxw, cs) })) }
+            if p.g[b].minw.is_auto() && !p.g[b].scrollx && !p.g[b].scrolly { p.minmax_raw(b); w = fmax(l.pass(w, p.t.b[b].ew(), p.g[b].bb), fmin(p.g[b].minw.pass(p.t.b[b].mmin + p.pct_pads(b, cs.pw), p.t.b[b].ew(), p.g[b].bb), if p.g[b].maxw.k == .None { 1e9 } else { p.len_w(b, p.g[b].maxw, cs) })) }
             else { w = l.pass(w, p.t.b[b].ew(), p.g[b].bb) } }
         else if w >= 0.0 { }
         else if cs.shrink || cs.aw < 0.0 || p.t.b[b].ctl != 0 && p.t.b[b].ctl != 9 || p.g[b].disp is .Table | .InlineTable { w = l.pass(p.len_w(b, lk(.FitC), cs), p.t.b[b].ew(), p.g[b].bb) }
@@ -577,8 +578,14 @@ fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
             if p.x.st[s].fdir < 2 && p.x.st[s].fwrap == 0 { for k in p.t.b[b].kids { if p.t.b[k].k == .Text || p.g[k].pos is .Absolute | .Fixed || p.t.b[k].ph != NONE { continue }
                     c2 = fmax(c2, p.t.b[k].y + p.t.b[k].h + p.margins(k, cw)[2] - p.t.b[b].bor[0] - p.t.b[b].pad[0]) }
                 low_flex = c2 + e }
-            else { c2 = p.flex(b, cw, -1.0, cs) }
-            if c2 <= ch + 0.001 { content = p.flex(b, cw, ch, cs) } else { content = c2 } } }
+            else if p.x.st[s].fdir < 2 { c2 = p.flex(b, cw, -1.0, cs) }
+            else { // In a column, what the items came to in the height of the ratio.
+                let g = p.x.st[s].rgap
+                for k in p.t.b[b].kids { if p.t.b[k].k == .Text || p.g[k].pos is .Absolute | .Fixed || p.t.b[k].ph != NONE { continue }
+                    let m = p.margins(k, cw)
+                    c2 += p.t.b[k].h + m[0] + m[2] + (if c2 > 0.0 && g.k != .Normal { lu(g.at(ch)) } else { 0.0 }) }
+                if c2 > ch + 0.001 { let _ = p.flex(b, cw, c2, cs) } }
+            if c2 > ch + 0.001 { content = c2 } } }
     else if disp is .Grid | .InlineGrid { let gh = ch
         // Tracks as if it were empty, then its content in the size that gives.
         if (p.g[b].cont & 1) != 0 && ch < 0.0 { let q = p.g[b].cish
@@ -588,8 +595,8 @@ fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
                 bare = q }
             gh = p.clamp_h(b, q + e, cs, q + e) - e }
         content = p.grid(b, cw, gh, cs)
-        if from_ratio && p.g[b].minh.is_auto() && !p.g[b].scrolly && !p.g[b].scrollx { let c2 = p.grid(b, cw, -1.0, cs)
-            if c2 <= ch + 0.001 { content = p.grid(b, cw, ch, cs) } else { content = c2 } } }
+        // Taller than its ratio asks for: the content has a say, then is placed in the height that gives.
+        if from_ratio && content > ch + 0.001 && p.g[b].minh.is_auto() && !p.g[b].scrolly && !p.g[b].scrollx { let _ = p.grid(b, cw, content, cs) } }
     else if cols && disp is .Block | .FlowRoot | .InlineBlock | .Cell | .Caption { content = p.columns(b, cw, ch) }
     else if p.t.b[b].inl {
         if bfc { content = p.inline(b, cw, ch, mut own, ox, oy)
@@ -645,6 +652,10 @@ fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
         if clone_ { let _ = p.fr[n].ins.try_pop() }
         p.fend = fend }
     p.t.b[b].tear = -1.0
+    // Taller columns would take in what is left of a height given.
+    if fon && (cs.fh >= 0.0 || hd >= 0.0) && !cols && !p.mono(b) && !cs.raw { let y = if bfc { 0.0 } else { by }
+        let z = p.fat(y + h - 0.01)
+        if z.1 < 1.0e8 && z.0 > p.fat(y).0 + 0.004 && z.0 > y + 0.004 { p.fshort(y, y + h - z.0) } }
     if fon && (cs.fh >= 0.0 || hd >= 0.0 || fabs(h - nat) > 0.001) && !clone_ && !cols && !p.mono(b) { let eb = p.t.b[b].bor[2] + p.t.b[b].pad[2]
         let t = p.taken(b, if bfc { 0.0 } else { by }, h)
         h = if p.t.b[b].spare_end >= 0.0 { t } else { p.taken(b, if bfc { 0.0 } else { by }, h - eb) + eb } }
@@ -658,7 +669,7 @@ fn Page.lay_box(mut p: Page, b: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
         if eb > 0.0 { p.ftall(y, eb) }
         let z0 = p.fat(y)
         if et > 0.0 && !(disp is .Grid) && z0.1 < 1.0e8 && y > z0.0 + 0.004 && y + et > z0.1 + 0.004 { p.set_early(true) }
-        let z = p.fat(y + h - eb - 0.005)
+        let z = p.fat(fmax(y + h - eb - 0.005, y))
         // What it holds goes on in the next column already.
         let goes = ch >= 0.0 && disp is .Block | .FlowRoot && y + oy + inner > z.1 + 0.004 && p.spilt <= 0.0
         if eb > 0.0 && z.1 < 1.0e8 && y + h > z.1 + 0.004 && h - eb >= 0.0 && !goes {
@@ -711,13 +722,19 @@ fn Page.legend_at(p: Page, b: u64) -> u64 {
     for i in 0..p.t.b[b].kids.len() { let k = p.t.b[b].kids[i]
         if p.t.b[k].node != NONE && !p.t.b[k].pseudo && p.t.b[k].k == .Block && p.d.is_tag(p.t.b[k].node, "legend") && p.g[k].float == 0 && !(p.g[k].pos is .Absolute | .Fixed) { return i } }
     NONE }
+fn Page.leg_of(p: Page, b: u64) -> u64 { let i = p.legend_at(b)
+    if i == NONE { NONE } else { p.t.b[b].kids[i] } }
 /// A fieldset: its legend sits on the top border, and the rest goes below.
 fn Page.fieldset(mut p: Page, b: u64, i: u64, cs: Cs, mut fl: Floats, bx: f64, by: f64) {
     let k = p.t.b[b].kids[i]
     let own = Floats {}
     let w = p.width_of(b, cs)
     let cw = fmax(w - p.t.b[b].ew(), 0.0)
+    // What follows the legend is not parted from it.
+    let seen: Vec<f64> = if p.fon() { p.fr[p.fr.len() - 1].first.clone() } else { [] }
     p.lay(k, Cs { aw: cw, pw: cw, ph: -1.0, shrink: true }, mut own, 0.0, 0.0)
+    if p.fon() { let n = p.fr.len() - 1
+        p.fr[n].first = move seen }
     let m = p.margins(k, cw)
     let bt = p.g[b].b[0]
     let lh = p.t.b[k].h
@@ -752,6 +769,7 @@ fn Page.fieldset(mut p: Page, b: u64, i: u64, cs: Cs, mut fl: Floats, bx: f64, b
     p.t.b[b].bor[0] = bt
     // Without its content in its size, the legend still pushes it down.
     if (p.g[b].cont & 1) != 0 && need > bt && hs.fh < 0.0 { p.shift_content(b, 0.0, need - bt) }
+    p.t.b[b].legin = need - bt
     p.t.b[b].legend = if lh > bt { (lh - bt) / 2.0 } else { 0.0 }
     let free = cw - p.t.b[k].w - m[1] - m[3]
     let al = lower(p.d.attr_or(p.t.b[k].node, "align", ""))
@@ -1255,6 +1273,9 @@ fn Page.flow(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by:
         let x: f64 = 0.0
         let avl: f64 = 0.0
         let avr = cw
+        let first0: f64 = -1.0
+        let first_y = by + y
+        if fon && prev != NONE && p.break_at(k, false) != 1 && p.break_at(prev, true) != 1 { first0 = p.opened(first_y) }
         if p.g[k].bfc && fl.v.len() > 0 {
             // A new formatting context goes beside the floats, or under them.
             let own = Floats {}
@@ -1325,6 +1346,7 @@ fn Page.flow(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64, by:
                 cut_in = p.fr[n].far > p.foff() + p.fat(by + y).1 + 0.004
                 p.fr[n].far = fmax(far0, p.fr[n].far) }
         }
+        if first0 >= 0.0 && p.t.b[k].thru { p.unopen(first_y, first0) }
         if fon { let z = p.fat(by + y)
             let mono = p.mono(k)
             let hh = p.t.b[k].h
@@ -1674,6 +1696,8 @@ fn Page.foreign_in(mut p: Page, n: u64, m: Mat, x: Sx) {
 
 /// Smallest and largest useful border-box widths, from the content alone.
 fn Page.minmax(mut p: Page, b: u64) { p.minmax_raw(b) }
+fn Page.mm_of(mut p: Page, b: u64) -> f64 { p.minmax(b)
+    p.t.b[b].mmin }
 fn Page.minmax_raw(mut p: Page, b: u64) {
     let mh = p.mmh
     let key = if b == p.fixb { -2.0 - p.fixh } else { mh }
@@ -1732,6 +1756,8 @@ fn Page.minmax_now(mut p: Page, b: u64, mh: f64) {
         else if p.x.st[s].ncol > 0 || !p.x.st[s].colw.is_auto() { let n = umax(p.x.st[s].ncol, 1).to_f64()
             hi = (if p.x.st[s].colw.is_len() { p.x.st[s].colw.at(0.0) } else { 0.0 }) * n + (if p.x.st[s].cgap.k == .Normal { round(p.x.st[s].i.fs) } else { p.x.st[s].cgap.at(0.0) }) * (n - 1.0)
             lo = if p.x.st[s].colw.is_auto() { hi } else { 0.0 } } }
+    // A list gives way whole to a width in percent.
+    else if p.t.b[b].ctl == 4 && p.g[b].w.has_pct() { hi = if p.t.b[b].inl { p.inline_mm(b).1 } else { p.flow_mm(b).1 } }
     else if p.t.b[b].cwid >= 0.0 { hi = p.t.b[b].cwid
         // A share of the container in `max-width` does not count here, unlike for pictures.
         lo = if p.g[b].w.has_pct() { -p.arrow_room(b) } else { hi } }
@@ -1985,6 +2011,7 @@ fn Page.cb_of(p: Page, k: u64) -> (u64, f64, f64, f64, f64) {
     let q = p.t.b[k].parent
     let own = p.cutup_cb(p.t.b[k].gi, fixed)
     if own.0 != NONE { return own }
+    let low = k
     while q != NONE {
         let s = p.t.b[q].st
         let inl = p.t.b[q].k == .Inline
@@ -2000,12 +2027,14 @@ fn Page.cb_of(p: Page, k: u64) -> (u64, f64, f64, f64, f64) {
                     if p.wm(u) == 0 { return (q, x + z.sx, y + z.sy, 0.0, 0.0) } } }
             else { let (x, y) = p.origin(q)
                 let gu = p.gutters(q)
-                return (q, x + p.t.b[q].bor[3] + gu.0, y + p.t.b[q].bor[0], p.t.b[q].w - p.t.b[q].bor[1] - p.t.b[q].bor[3] - gu.0 - gu.1, p.t.b[q].h - p.t.b[q].bor[0] - p.t.b[q].bor[2]) }
+                let up = if p.t.b[q].legin > 0.0 && p.leg_of(q) != low { p.t.b[q].legin } else { 0.0 }
+                return (q, x + p.t.b[q].bor[3] + gu.0, y + p.t.b[q].bor[0] + up, p.t.b[q].w - p.t.b[q].bor[1] - p.t.b[q].bor[3] - gu.0 - gu.1, fmax(p.t.b[q].h - p.t.b[q].bor[0] - p.t.b[q].bor[2] - up, 0.0)) }
         }
         let g = p.t.b[q].gi
         if g != NONE && p.t.b[q].k == .Inline { g = p.t.cutups[g].up }
         let r = p.cutup_cb(g, fixed)
         if r.0 != NONE { return r }
+        low = q
         q = p.t.b[q].parent
     }
     (NONE, p.gl, 0.0, p.in_w(), p.vh)
@@ -2218,6 +2247,10 @@ fn Page.stick(mut p: Page, k: u64) {
     let t0 = po.1 + p.t.b[par].bor[0] + p.t.b[par].pad[0]
     let l1 = l0 + p.t.b[par].w - p.t.b[par].ew()
     let t1 = t0 + p.t.b[par].h - p.t.b[par].eh()
+    // In the scroll area itself, it may go as far as what overflows.
+    if q == par { let v = p.reach_kids(par, po.0, po.1)
+        l1 = fmax(l1, v.0)
+        t1 = fmax(t1, v.1) }
     let dx: f64 = 0.0
     let dy: f64 = 0.0
     if !ins[1].is_auto() { let e = x + w - ins[1].at(w) - bw
