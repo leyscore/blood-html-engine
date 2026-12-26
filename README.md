@@ -2,6 +2,12 @@
   <a href="https://kalka.design"><img src="assets/readme/hero.webp" width="100%" alt="Kalka Engine: HTML and CSS to pixels. A display engine written in Blood, no browser inside."></a>
 </h1>
 
+<!-- film -->
+<p align="center">
+  <a href="https://github.com/leyscore/kalka-engine-blood/blob/main/assets/readme/film.mp4"><img src="assets/readme/film.webp" width="100%" alt="Watch the film with sound, 50 seconds: Kalka Engine, written in Blood"></a>
+</p>
+<!-- /film -->
+
 <p align="center">
   <strong>An HTML and CSS display engine written from scratch in <a href="https://github.com/anomalyco/blood">Blood</a>.</strong><br />
   Give it a page, it gives back pixels: no browser inside, no JavaScript, no C.<br />It is <strong>experimental</strong>, and shows how far the idea goes in a very young language.
