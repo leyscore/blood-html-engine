@@ -3,7 +3,7 @@ namespace engine
 
 struct SvC { u: u32, n: u64, x: f64 = NOBASE, y: f64 = NOBASE, dx: f64 = 0.0, dy: f64 = 0.0, r: f64 = NOBASE, path: u64 = NONE, tl: u64 = NONE }
 /// A run of glyphs with one style, and where it starts. `at` is its first character.
-struct SvR { n: u64, g: Vec<Glyph>, x: f64, y: f64, rot: f64, w: f64, up: f64 = 0.0, asc: f64 = 0.0, desc: f64 = 0.0, hide: bool = false, sx: f64 = 1.0, at: u64 = 0 }
+struct SvR { n: u64, g: Vec<Glyph>, x: f64, y: f64, rot: f64, w: f64, up: f64 = 0.0, asc: f64 = 0.0, desc: f64 = 0.0, hide: bool = false, sx: f64 = 1.0, at: u64 = 0, over: f64 = 0.0 }
 
 fn Page.sv_list(p: Page, n: u64, a: str, base: f64) -> Vec<f64> { let v: Vec<f64> = []
     if !p.d.has_attr(n, a) { return v }
@@ -34,7 +34,7 @@ fn Page.sv_chars(p: Page, n: u64, x: Sx, path: u64, tl: u64, mut o: Vec<SvC>, mu
     let dx = p.sv_list(n, "dx", x.w)
     let dy = p.sv_list(n, "dy", x.h)
     let r = p.sv_list(n, "rotate", 1.0)
-    if p.d.nodes[n].tag == "textPath" { return }
+    if p.d.nodes[n].tag == "textPath" || p.x.st[s].disp == .Contents { return }
     for i in a..o.len() { let j = i - a
         // Inner elements have already set theirs.
         if j < vx.len() && o[i].x == NOBASE { o[i].x = vx[j] }
@@ -72,29 +72,39 @@ fn Page.sv_runs(mut p: Page, n: u64, x: Sx) -> Vec<SvR> {
     let cx_: f64 = 0.0
     let cy_: f64 = 0.0
     let i: u64 = 0
-    let from: u64 = 0 // First run of the current chunk.
-    let start: f64 = 0.0
     let along = NONE
+    // Where each chunk begins: its first run, the place asked for, and the shift of its first letter.
+    let cuts: Vec<(u64, f64, f64, f64, f64)> = [(0, NOBASE, NOBASE, 0.0, 0.0)]
     while i < ch.len() {
         let q = i + 1
         let s = p.sty(ch[i].n)
         let turned = ch[i].r != NOBASE && ch[i].r != 0.0 || ch[i].path != NONE || p.x.st[s].i.letter != 0.0 && false
         while !turned && q < ch.len() && ch[q].n == ch[i].n && ch[q].x == NOBASE && ch[q].y == NOBASE && ch[q].dx == 0.0 && ch[q].dy == 0.0 && (ch[q].r == NOBASE || ch[q].r == 0.0) && ch[q].path == NONE { q += 1 }
         if turned { while q < ch.len() && is_mark(ch[q].u) { q += 1 } }
-        if ch[i].x != NOBASE || ch[i].y != NOBASE || ch[i].path != along { p.sv_anchor(n, mut out, from, start, cx_, if from < ch.len() { ch[umin(i, ch.len() - 1)].n } else { n })
-            from = out.len()
+        if ch[i].x != NOBASE || ch[i].y != NOBASE || ch[i].path != along { let vx = ch[i].x
+            let vy = ch[i].y
             if ch[i].path != along { along = ch[i].path
-                if along != NONE { cx_ = p.path_offset(along)
-                    cy_ = 0.0 } }
-            if ch[i].x != NOBASE { cx_ = ch[i].x }
-            if ch[i].y != NOBASE { cy_ = ch[i].y }
-            start = cx_ }
+                if along != NONE { if vx == NOBASE { vx = p.path_offset(along) }
+                    if vy == NOBASE { vy = 0.0 } } }
+            cuts.push((out.len(), vx, vy, ch[i].dx, ch[i].dy)) }
         cx_ += ch[i].dx
         cy_ += ch[i].dy
         let t: Vec<u32> = []
         for z in i..q { t.push(ch[z].u) }
         let inh = p.x.st[s].i.clone()
-        let g = p.f.shape(inh, t, inh.rtl)
+        // Letters of the same font are shaped with their neighbours of other elements.
+        let l = i
+        let e = q
+        if !turned { let key = shape_sum(inh).one()
+            while l > 0 && free_after(ch[l]) && plain_char(ch[l - 1]) && shape_sum(p.x.st[p.sty(ch[l - 1].n)].i).one() == key { l -= 1 }
+            while e < ch.len() && plain_char(ch[e]) && free_after(ch[e]) && shape_sum(p.x.st[p.sty(ch[e].n)].i).one() == key { e += 1 } }
+        let g: Vec<Glyph> = []
+        if l == i && e == q { g = p.f.shape(inh, t, inh.rtl) }
+        else { let all: Vec<u32> = []
+            for z in l..e { all.push(ch[z].u) }
+            for z in p.f.shape(inh, all, inh.rtl) { if z.cl + l >= i && z.cl + l < q { let h = z
+                    h.cl -= i - l
+                    g.push(h) } } }
         let w: f64 = 0.0
         for z in g { w += z.adv }
         // Measured at the size shown, where rounding does not matter as much.
@@ -107,38 +117,87 @@ fn Page.sv_runs(mut p: Page, n: u64, x: Sx) -> Vec<SvR> {
         out.push(SvR { n: ch[i].n, g: move g, x: cx_, y: cy_, rot: if ch[i].r == NOBASE { 0.0 } else { ch[i].r }, w, up, asc: f.asc, desc: f.desc, at: i })
         cx_ += w
         i = q }
-    p.sv_anchor(n, mut out, from, start, cx_, if ch.len() > 0 { ch[ch.len() - 1].n } else { n })
-    // Text squeezed or stretched to a length.
-    if p.d.has_attr(n, "textLength") && out.len() > 0 { let want = p.svl(n, "textLength", x.w, 0.0)
-        let lo: f64 = 1.0e18
-        let hi: f64 = -1.0e18
-        let cnt: f64 = 0.0
-        for r in out { lo = fmin(lo, r.x); hi = fmax(hi, r.x + r.w)
-            cnt += r.g.len().to_f64() }
-        if hi > lo && want > 0.0 { if p.d.attr_or(n, "lengthAdjust", "") == "spacingAndGlyphs" { let k = want / (hi - lo)
-                for z in 0..out.len() { out[z].x = lo + (out[z].x - lo) * k
-                    out[z].sx = k } }
-            else if cnt > 1.0 { let add = (want - (hi - lo)) / (cnt - 1.0)
-                let done: f64 = 0.0
-                for z in 0..out.len() { out[z].x += add * done
-                    for y in 0..out[z].g.len() { out[z].g[y].adv += add }
-                    out[z].w += add * out[z].g.len().to_f64()
-                    done += out[z].g.len().to_f64() } } } }
+    // Text squeezed or stretched to a length, the inner elements first.
+    let _ = p.sv_fit(n, mut out, x)
+    // Then the places asked for, and the anchors.
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    for c in 0..cuts.len() { let q = cuts[c]
+        let end = if c + 1 < cuts.len() { cuts[c + 1].0 } else { out.len() }
+        if q.0 >= end { continue }
+        if q.1 != NOBASE { sx = q.1 + q.3 - out[q.0].x }
+        if q.2 != NOBASE { sy = q.2 + q.4 - out[q.0].y }
+        for z in q.0..end { out[z].x += sx
+            out[z].y += sy }
+        p.sv_anchor(mut out, q.0, end) }
     for z in 0..out.len() { let q = out[z].n
         while q != NONE && q != n { if p.d.nodes[q].tag == "textPath" { p.on_path(q, mut out[z], x)
                 break }
             q = p.d.nodes[q].parent } }
     out
 }
-fn Page.sv_anchor(p: Page, n: u64, mut o: Vec<SvR>, from: u64, a: f64, e: f64, _k: u64) {
-    if from >= o.len() { return }
+fn Page.sv_anchor(p: Page, mut o: Vec<SvR>, from: u64, end: u64) {
     let s = p.sty(o[from].n)
     if s == NONE { return }
     let k = p.x.st[s].i.anchor
     if p.x.st[s].i.rtl { k = 2 - k }
     if k == 0 { return }
-    let d = (e - a) / (if k == 1 { 2.0 } else { 1.0 })
-    for i in from..o.len() { o[i].x -= d }
+    let d = (o[end - 1].end() - o[from].x) / (if k == 1 { 2.0 } else { 1.0 })
+    for i in from..end { o[i].x -= d }
+}
+/// Whether a letter follows the one before it with nothing in between.
+fn free_after(c: SvC) -> bool { c.x == NOBASE && c.y == NOBASE && c.dx == 0.0 && c.dy == 0.0 }
+/// Whether a letter stands upright on the line.
+fn plain_char(c: SvC) -> bool { (c.r == NOBASE || c.r == 0.0) && c.path == NONE }
+/// Where a run ends.
+fn SvR.end(r: SvR) -> f64 { r.x + (r.w - r.over) * r.sx }
+/// Gives an element and those in it the length they ask for. The runs it holds, when it asked for one.
+fn Page.sv_fit(p: Page, n: u64, mut o: Vec<SvR>, x: Sx) -> Vec<(u64, u64)> {
+    let inner: Vec<(u64, u64)> = []
+    for k in p.d.nodes[n].kids { if p.d.nodes[k].kind == .Element { for q in p.sv_fit(k, mut o, x) { inner.push(q) } } }
+    if !p.d.has_attr(n, "textLength") { return inner }
+    let want = p.svl(n, "textLength", x.w, 0.0)
+    let a = NONE
+    let b: u64 = 0
+    for i in 0..o.len() { let q = o[i].n
+        while q != NONE && q != n { q = p.d.nodes[q].parent }
+        if q == n { if a == NONE { a = i }
+            b = i + 1 } }
+    if a == NONE || want <= 0.0 { return inner }
+    let lo: f64 = 1.0e18
+    let hi: f64 = -1.0e18
+    for i in a..b { lo = fmin(lo, o[i].x)
+        hi = fmax(hi, o[i].end()) }
+    if hi <= lo { return inner }
+    let more: f64 = 0.0 // What follows moves by one space more than the text has inside.
+    if p.d.attr_or(n, "lengthAdjust", "") == "spacingAndGlyphs" { let k = want / (hi - lo)
+        for i in a..b { o[i].x = lo + (o[i].x - lo) * k
+            o[i].sx *= k } }
+    else { // What already has its length moves in one piece.
+        let cnt: f64 = 0.0
+        for i in a..b { let one = false
+            let first = false
+            for q in inner { if i >= q.0 && i < q.1 { one = true
+                    if i == q.0 { first = true } } }
+            cnt += if !one { o[i].g.len().to_f64() } else if first { 1.0 } else { 0.0 } }
+        if cnt <= 1.0 { return inner }
+        let add = (want - (hi - lo)) / (cnt - 1.0)
+        more = add
+        let done: f64 = 0.0
+        for i in a..b { let one = false
+            let last = false
+            for q in inner { if i >= q.0 && i < q.1 { one = true
+                    if i + 1 == q.1 { last = true } } }
+            o[i].x += add * done
+            if one { if last { done += 1.0 }
+                continue }
+            let z = add / o[i].sx
+            for y in 0..o[i].g.len() { o[i].g[y].adv += z }
+            o[i].w += z * o[i].g.len().to_f64()
+            o[i].over += z
+            done += o[i].g.len().to_f64() } }
+    for i in b..o.len() { o[i].x += want - (hi - lo) + more }
+    [(a, b)]
 }
 fn Page.path_for(mut p: Page, k: u64) -> Path { let t = p.by_id(hash_id(href_of(p.d, k)))
     if trim_ws(p.d.attr_or(k, "path", "")) != "" { let z = svg_path(p.d.attr_or(k, "path", ""))

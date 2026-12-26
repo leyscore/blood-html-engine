@@ -147,7 +147,7 @@ fn Page.wide_lim(mut p: Page, b: u64) -> (f64, bool) { let g = p.g[b]
         return (p.len_w(b, g.maxw, Cs { aw: -1.0, pw: w, ph: -1.0 }) - p.t.b[b].ew(), false) }
     let v: f64 = -1.0
     if g.minw.k == .Px && !g.minw.has_pct() { v = p.len_w(b, g.minw, cs) }
-    if g.ratio > 0.0 && g.minh.k == .Px && !g.minh.has_pct() { v = fmax(v, p.ratio_w(b, p.len_h(b, g.minh, cs))) }
+    if g.ratio > 0.0 && g.minh.k == .Px && !g.minh.has_pct() { v = fmax(v, p.ratio_w(b, p.min_h(b, cs))) }
     (if v > 0.0 { v - p.t.b[b].ew() } else { -1.0 }, true) }
 fn add_name(mut v: Vec<Vec<str>>, i: u64, move n: str) { while v.len() <= i { v.push([]) }
     v[i].push(n) }
@@ -575,8 +575,8 @@ fn Page.base_shims(p: Page, b: u64, o: Plan, ci: Al, t: Vec<Tk>, col: bool) -> V
     r }
 
 /// What the items ask of the columns, those of subgrids included. `lo`/`hi` add the edges of the subgrids around,
-/// `half` half the difference between the gaps. `est`: rows already known.
-fn Page.col_asks(mut p: Page, b: u64, o: Plan, t: Vec<Tk>, at: u64, lo: f64, hi: f64, half: f64, est: Vec<f64>, eg: f64, top: bool, last: u64, mut out: Vec<Ct>) {
+/// `half` half the difference between the gaps. `est`: rows already known. `flip`: these columns run the other way.
+fn Page.col_asks(mut p: Page, b: u64, o: Plan, t: Vec<Tk>, at: u64, lo: f64, hi: f64, half: f64, est: Vec<f64>, eg: f64, top: bool, last: u64, flip: bool, mut out: Vec<Ct>) {
     if p.hollow == b { return }
     let old = p.mmh
     let js = p.x.st[p.t.b[b].st].ji
@@ -590,7 +590,7 @@ fn Page.col_asks(mut p: Page, b: u64, o: Plan, t: Vec<Tk>, at: u64, lo: f64, hi:
     let n = o.nc
     for i in 0..o.it.len() { let g = o.it[i]
         let k = g.k
-        let c0 = if p.t.b[b].sflip && p.t.b[b].subc > 0 { n - g.c1 } else { g.c0 }
+        let c0 = if flip { n - g.c1 } else { g.c0 }
         let c1 = c0 + g.c1 - g.c0
         let a = at + c0
         let e = at + c1
@@ -602,7 +602,7 @@ fn Page.col_asks(mut p: Page, b: u64, o: Plan, t: Vec<Tk>, at: u64, lo: f64, hi:
         if p.shares(k, true) { p.edges(k, 0.0)
             let x = p.t.b[k]
             // The edges in the direction of the sized grid.
-            let r = p.g[b].rtl != (p.t.b[b].sflip && p.t.b[b].subc > 0)
+            let r = p.g[b].rtl != flip
             let el = (if r { x.mar[1] + x.bor[1] + x.pad[1] } else { x.mar[3] + x.bor[3] + x.pad[3] }) + xl
             let er = (if r { x.mar[3] + x.bor[3] + x.pad[3] } else { x.mar[1] + x.bor[1] + x.pad[1] }) + xr
             let mt = x.mar[0] + x.mar[2]
@@ -638,7 +638,7 @@ fn Page.col_asks(mut p: Page, b: u64, o: Plan, t: Vec<Tk>, at: u64, lo: f64, hi:
                         v = fmax(v, 0.0) }
                     ke.push(v) } }
             else { ke = p.known_rows(k, q, kh, kg) }
-            p.col_asks(k, q, t, a, el, er, half + (p.sub_gap(k, true, 0.0) - p.sub_gap(b, true, 0.0)) / 2.0, ke, kg, false, e, mut out)
+            p.col_asks(k, q, t, a, el, er, half + (p.sub_gap(k, true, 0.0) - p.sub_gap(b, true, 0.0)) / 2.0, ke, kg, false, e, flip != p.t.b[k].sflip, mut out)
             edge_asks(a, e, el, er, mut out)
             continue }
         p.mmh = room
@@ -720,6 +720,8 @@ fn handed(t: [Tk], xs: [f64], a: u64, e: u64, lo: f64, hi: f64, gap: f64, flip: 
         let z = xs[i] + t[i].base
         if i == a { s += lo } else { s = (xs[i] + xs[i - 1] + t[i - 1].base) / 2.0 + gap / 2.0 }
         if i + 1 == e { z -= hi } else { z = (z + xs[i + 1]) / 2.0 - gap / 2.0 }
+        // Edges wider than the last track push its line back.
+        if i + 1 == e && i > a && z < s && hi > t[i].base { s = z }
         v.push(fmax(z - s, 0.0))
         at.push(if flip { to - fmax(z, s) } else { s - from }) }
     if flip { let v2: Vec<f64> = []
@@ -779,7 +781,7 @@ fn Page.item_cs(mut p: Page, k: u64, aw: f64, ah: f64, ji: Al, ai: Al) -> Cs {
         if rat && p.g[k].h.is_auto() { // Limits on the height carry over through the ratio.
             let mx = if p.g[k].maxh.k == .Px { p.len_h(k, p.g[k].maxh, c) } else { -1.0 }
             if mx >= 0.0 { w = fmin(w, p.ratio_w(k, mx)) }
-            let mn = if p.g[k].minh.k == .Px { p.len_h(k, p.g[k].minh, c) } else { -1.0 }
+            let mn = if p.g[k].minh.k == .Px { p.min_h(k, c) } else { -1.0 }
             if mn >= 0.0 { w = fmax(w, p.ratio_w(k, mn)) } }
         c.fw = p.clamp_w(k, w, c) }
     let as_ = p.item_al(k, false, ai)
@@ -806,7 +808,7 @@ fn Page.grid(mut p: Page, b: u64, cw: f64, ch: f64, cs: Cs) -> f64 {
     let oy = p.t.b[b].bor[0] + p.t.b[b].pad[0]
     let rtl = p.g[b].rtl
     let mxh = if p.g[b].maxh.k == .Px { p.len_h(b, p.g[b].maxh, cs) - e } else { -1.0 }
-    let mnh = if p.g[b].minh.k == .Px { p.len_h(b, p.g[b].minh, cs) - e } else { -1.0 }
+    let mnh = if p.g[b].minh.k == .Px { p.min_h(b, cs) - e } else { -1.0 }
     let hh = if cs.fh >= 0.0 { fmax(cs.fh - e, 0.0) } else { ch }
     let o = p.place_grid(b, cw, hh, if mxh >= 0.0 { mxh } else { mnh })
     let cg = p.sub_gap(b, true, cw)
@@ -836,7 +838,7 @@ fn Page.grid(mut p: Page, b: u64, cw: f64, ch: f64, cs: Cs) -> f64 {
     else { let nt = full_tracks(o.ct, o.c_off, o.nc, p.x.st[s].acols, cw)
         collapse_empty(mut nt, o.c_off, (o.fitc0, o.fitc1), o.it, true)
         let asks: Vec<Ct> = []
-        p.col_asks(b, o, nt, 0, 0.0, 0.0, 0.0, est, rg, true, 0, mut asks)
+        p.col_asks(b, o, nt, 0, 0.0, 0.0, 0.0, est, rg, true, 0, false, mut asks)
         if pass == 1 { let diff = asks.len() != had.len()
             for i in 0..umin(asks.len(), had.len()) { if fabs(asks[i].lo - had[i].lo) > 0.01 || fabs(asks[i].hi - had[i].hi) > 0.01 || fabs(asks[i].mn - had[i].mn) > 0.01 { diff = true } }
             if !diff { break } }
@@ -1071,7 +1073,7 @@ fn Page.row_asks(mut p: Page, b: u64, o: Plan, ct: Vec<Tk>, xs: Vec<f64>, rt: Ve
                 let q = p.place_grid(k, -1.0, -1.0, -1.0)
                 for z in q.it { p.set_sub(z.k, q, z, p.sub_gap(k, true, 0.0), p.sub_gap(k, false, 0.0)) }
                 let est = if p.t.b[k].subr > 0 { p.t.b[k].sgr.clone() } else { p.known_rows(k, q, -1.0, p.sub_gap(k, false, 0.0)) }
-                p.col_asks(k, q, rt, a, el, er, half + (p.sub_gap(k, true, 0.0) - p.sub_gap(b, false, 0.0)) / 2.0, est, p.sub_gap(k, false, 0.0), false, e, mut out)
+                p.col_asks(k, q, rt, a, el, er, half + (p.sub_gap(k, true, 0.0) - p.sub_gap(b, false, 0.0)) / 2.0, est, p.sub_gap(k, false, 0.0), false, e, p.t.b[k].sflip, mut out)
                 edge_asks(a, e, el, er, mut out) }
             else { p.sub_rows(k, rt, a, e, el, er, half + (p.sub_gap(k, false, 0.0) - p.sub_gap(b, false, 0.0)) / 2.0, mut out) }
             continue }
@@ -1153,7 +1155,7 @@ fn Page.grid_mm(mut p: Page, b: u64) -> (f64, f64) {
     let asks: Vec<Ct> = []
     let rg = p.sub_gap(b, false, p.mmh)
     let est = p.known_rows(b, o, p.mmh, rg)
-    p.col_asks(b, o, t, 0, 0.0, 0.0, 0.0, est, rg, true, 0, mut asks)
+    p.col_asks(b, o, t, 0, 0.0, 0.0, 0.0, est, rg, true, 0, false, mut asks)
     let r: [f64; 2] = [0.0; 2]
     for i in 0..2 { let q = t.clone()
         size_tracks(mut q, asks, -1.0, if i == 0 { 1 } else { 2 }, cg, false, -1.0)
@@ -1169,7 +1171,7 @@ fn Page.grid_mm(mut p: Page, b: u64) -> (f64, f64) {
             let e2: Vec<f64> = []
             for z in rt { e2.push(z.base) }
             let a2: Vec<Ct> = []
-            p.col_asks(b, o, t, 0, 0.0, 0.0, 0.0, e2, rg, true, 0, mut a2)
+            p.col_asks(b, o, t, 0, 0.0, 0.0, 0.0, e2, rg, true, 0, false, mut a2)
             q = t.clone()
             size_tracks(mut q, a2, -1.0, if i == 0 { 1 } else { 2 }, cg, false, -1.0)
             xs = []

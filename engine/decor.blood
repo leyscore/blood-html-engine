@@ -865,7 +865,7 @@ fn Page.grad_ink(p: Page, s: u64, g: Gradient, x: f64, y: f64, w: f64, h: f64, c
         if g.repeat && q.0.len() > 0 && q.1[q.1.len() - 1] - q.1[0] <= 1.0e-9 { return .Some(.Solid(q.0[q.0.len() - 1].c)) }
         // A point exactly on a stop is past it, whatever the last digits say.
         let m = Mat { a: dx / len, b: 0.0, c: dy / len, d: 0.0, e: 0.5 + 1.0e-10 - ((x + w / 2.0) * dx + (y + h / 2.0) * dy) / len, f: 0.0 }
-        return .Some(.Grad(GradInk { kind: 0, m: m.mul(inv), repeat: g.repeat, lut: [], t0: 0.0, t1: 1.0, hard: q.0.clone(), at: q.1.clone(), sp: g.space, hue: g.hue }))
+        return .Some(.Grad(GradInk { kind: 0, m: m.mul(inv), repeat: g.repeat, lut: [], t0: 0.0, t1: 1.0, hard: q.0.clone(), at: q.1.clone(), sp: g.space, ends: grad_ends(q.0, g.space, g.hue) }))
     }
     let px0 = g.px.at(w)
     let py0 = g.py.at(h)
@@ -876,7 +876,7 @@ fn Page.grad_ink(p: Page, s: u64, g: Gradient, x: f64, y: f64, w: f64, h: f64, c
         let c = std.f64.cos(a)
         let n = std.f64.sin(a)
         let m = Mat { a: c, b: -n, c: n, d: c, e: 0.0, f: 0.0 }.mul(Mat { e: -(x + px0), f: -(y + py0) })
-        return .Some(.Grad(GradInk { kind: 2, m: m.mul(inv), repeat: g.repeat, lut: [], t0: 0.0, t1: 1.0, hard: q.0.clone(), at: q.1.clone(), sp: g.space, hue: g.hue }))
+        return .Some(.Grad(GradInk { kind: 2, m: m.mul(inv), repeat: g.repeat, lut: [], t0: 0.0, t1: 1.0, hard: q.0.clone(), at: q.1.clone(), sp: g.space, ends: grad_ends(q.0, g.space, g.hue) }))
     }
     let l = fabs(px0)
     let r = fabs(w - px0)
@@ -912,7 +912,7 @@ fn Page.grad_ink(p: Page, s: u64, g: Gradient, x: f64, y: f64, w: f64, h: f64, c
     if g.repeat && q.0.len() > 0 && q.1[q.1.len() - 1] - q.1[0] <= 1.0e-9 { return .Some(.Solid(q.0[q.0.len() - 1].c)) }
     let m = Mat { a: 1.0 / rx, d: 1.0 / ry, e: -(x + px0) / rx, f: -(y + py0) / ry }
     // The part before zero is never reached; keep its colour right.
-    .Some(.Grad(GradInk { kind: 1, m: m.mul(inv), repeat: g.repeat, lut: [], t0: 0.0, t1: 1.0, hard: q.0.clone(), at: q.1.clone(), sp: g.space, hue: g.hue }))
+    .Some(.Grad(GradInk { kind: 1, m: m.mul(inv), repeat: g.repeat, lut: [], t0: 0.0, t1: 1.0, hard: q.0.clone(), at: q.1.clone(), sp: g.space, ends: grad_ends(q.0, g.space, g.hue) }))
 }
 
 // Borders --------------------------------------------------------------------------

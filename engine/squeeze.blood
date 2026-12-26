@@ -44,6 +44,8 @@ fn pun_of(u: u32, h: (f64, f64)) -> Pun {
 fn Page.squeeze(mut p: Page, mut c: Ifc) {
     let n = c.t.len()
     if !c.t.any({ u => may_squeeze(u) }) { return }
+    // Quotes among letters: no font has to be found for an ideograph beside them.
+    let wide = c.t.any({ u => u >= 0x2e80 && u < 0xfff0 || u >= 0x20000 })
     let was = Pun.Other
     let at = NONE
     for i in 0..n { let u = c.t[i]
@@ -53,7 +55,7 @@ fn Page.squeeze(mut p: Page, mut c: Ifc) {
             continue }
         let st = p.t.b[b].st
         let h: (f64, f64) = (0.0, 0.0)
-        if may_squeeze(u) && p.x.st[st].i.strim != TRIM_NONE && p.x.st[st].i.wm == 0 { h = p.f.half(p.x.st[st].i, u)
+        if may_squeeze(u) && p.x.st[st].i.strim != TRIM_NONE && p.x.st[st].i.wm == 0 { h = if wide || c.adv[i] > p.x.st[st].i.fs * 0.9 { p.f.half(p.x.st[st].i, u) } else { (0.0, 0.0) }
             if h.0 > 0.0 { if c.half.len() == 0 { c.half = Vec.filled<Half>(n, Half {}) }
                 c.half[i] = Half { w: h.0, dx: h.1, trim: p.x.st[st].i.strim } } }
         let k = pun_of(u, h)

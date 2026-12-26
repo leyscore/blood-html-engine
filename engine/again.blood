@@ -26,6 +26,8 @@ pub struct Todo {
     retree: bool = false
     /// The page was found to hold only what this file knows; asked once for each tree.
     plain: bool = false
+    /// The last change only gave other colours, and no picture.
+    light: bool = false
 }
 fn same_mat(m: Mat) -> bool { m.a == 1.0 && m.b == 0.0 && m.c == 0.0 && m.d == 1.0 && m.e == 0.0 && m.f == 0.0 }
 const NO_INK: (f64, f64, f64, f64) = (1.0e9, 1.0e9, -1.0e9, -1.0e9)
@@ -87,6 +89,7 @@ fn Page.plain(p: Page) -> bool {
 
 /// The part of the work that the changes ask for. `false` when the whole has to be done.
 fn Doc.again(mut o: Doc) -> bool {
+    o.todo.light = false
     if o.todo.turns >= 400 { return false }
     if o.todo.age != o.p.f.age || o.p.x.st.len() > o.todo.first * 2 + 400 { return false }
     if !o.todo.plain { if !o.p.plain() { return false }
@@ -97,11 +100,19 @@ fn Doc.again(mut o: Doc) -> bool {
     let moves: Vec<(u64, u64, u64)> = []
     if looks.len() > 0 && !o.p.restyle(looks, mut moves) { return false }
     if !o.p.plain_styles(base) { return false }
+    if o.tint(base, moves) { return true }
     let from = o.p.x.st.len()
     let n = o.p.t.b.len()
     // The style of each box from now on. Most changes leave the boxes as they are.
+    // One look at every box: they are large, and far apart in memory.
     let now: Vec<u64> = []
-    for b in o.p.t.b { now.push(b.st) }
+    let old: Vec<[f64; 4]> = []
+    let shifted: Vec<u64> = []
+    for b in 0..n { now.push(o.p.t.b[b].st)
+        old.push([o.p.t.b[b].x + o.p.t.b[b].rx, o.p.t.b[b].y + o.p.t.b[b].ry, o.p.t.b[b].w, o.p.t.b[b].h])
+        if o.p.t.b[b].rx != 0.0 || o.p.t.b[b].ry != 0.0 { shifted.push(b) }
+        if o.p.t.b[b].redone { o.p.t.b[b].redone = false } }
+    let had = now.clone()
     let quick = !o.todo.retree && o.p.same_boxes(moves, mut now)
     o.todo.retree = false
     let new = Tree {}
@@ -117,7 +128,7 @@ fn Doc.again(mut o: Doc) -> bool {
     let any = false
     for b in 0..n {
         let s = now[b]
-        let was = o.p.t.b[b].st
+        let was = had[b]
         if s != was { if o.p.x.st[s] == o.p.x.st[was] { now[b] = was } else { dirty[b] = umax8(dirty[b], if paint_only(o.p.x.st[was], o.p.x.st[s]) { 1 } else { 2 }) } }
         if !quick && (new.b[b].text != o.p.t.b[b].text || new.b[b].url != o.p.t.b[b].url) || dirty[b] > 0 && o.p.t.b[b].ctl > 0 { dirty[b] = 2 }
         // Lines keep the styles of the words and inline boxes in them.
@@ -130,8 +141,6 @@ fn Doc.again(mut o: Doc) -> bool {
     while o.p.x.st.len() > last { let _ = o.p.x.st.try_pop() }
     if !any { o.todo.marks = []; return true }
     let body = o.p.body_box()
-    let old: Vec<[f64; 4]> = []
-    for b in o.p.t.b { old.push([b.x + b.rx, b.y + b.ry, b.w, b.h]) }
     // Boxes to lay out again: the changed ones, what they hold directly, and those above until one out of the flow.
     let fresh: Vec<bool> = Vec.filled<bool>(n, false)
     let lay = false
@@ -163,11 +172,12 @@ fn Doc.again(mut o: Doc) -> bool {
             z.sal = at.2
             z.saw = at.3
             z.sah = at.4
-            o.p.t.b[b] = move z } else { o.p.t.b[b].st = now[b]
-            if lay { o.p.t.b[b].rx = 0.0; o.p.t.b[b].ry = 0.0 } } }
+            o.p.t.b[b] = move z } else if now[b] != had[b] { o.p.t.b[b].st = now[b] } }
+    if lay { for b in shifted { o.p.t.b[b].rx = 0.0; o.p.t.b[b].ry = 0.0 } }
     if quick { for m in o.todo.marks { if o.p.d.nodes[m].kind == .Text { o.p.t.b[o.p.t.of[m]].text = o.p.d.nodes[m].text.clone() } } }
     else { o.p.t.counters = move new.counters }
-    for b in 0..n { o.p.t.b[b].redone = false }
+    // Nothing new to show a picture with.
+    if quick && moves.all({ m => o.p.x.st.len() > umax(m.1, m.2) && o.p.x.st[m.1].layers == o.p.x.st[m.2].layers }) { o.todo.light = true }
     if lay { o.p.relayout(fresh) } else { o.p.extent() }
     for b in ruled { o.p.t.b[b].redone = true }
     if o.p.f.want.len() > 0 { return false }
@@ -177,6 +187,61 @@ fn Doc.again(mut o: Doc) -> bool {
     o.todo.turns += 1
     true
 }
+/// The whole of the work when a few elements only get other colours: nothing goes over all the boxes. `base`: styles
+/// there were before the change.
+fn Doc.tint(mut o: Doc, base: u64, moves: [(u64, u64, u64)]) -> bool {
+    if o.todo.retree || o.todo.marks.len() > 0 || moves.len() == 0 || moves.len() > 32 { return false }
+    let all = o.todo.whole || !o.todo.watch || o.todo.inks.len() != o.p.t.b.len()
+    let body = o.p.body_box()
+    let hits: Vec<u64> = []
+    for m in moves { let (k, a, z) = m
+        if a == NONE || z == NONE || a >= base || p_out(o.p, k) { return false }
+        let b = o.p.t.of[k]
+        if o.p.t.b[b].st != a || !(o.p.t.b[b].k is .Block | .Inline) || o.p.t.b[b].gi != NONE || o.p.t.b[b].ctl > 0 && !(o.p.t.b[b].ctl == 5 && o.p.d.nodes[k].tag == "button") || o.p.t.b[b].tri > 0 || o.p.t.b[b].mark != NONE || o.p.t.b[b].svg != NONE || o.p.t.b[b].segs.len() > 0 { return false }
+        if o.p.x.st[a].layers != o.p.x.st[z].layers || o.p.x.st[a].has_tf() || o.p.x.st[z].has_tf() || !paint_only(o.p.x.st[a], o.p.x.st[z]) { return false }
+        for c in o.p.t.b[b].kids { if o.p.t.b[c].anon || o.p.t.b[c].pseudo || o.p.t.b[c].k == .Text && o.p.t.b[c].st != a { return false } }
+        // Lines keep the colours of what underlines them.
+        if o.p.x.st[a].deco != 0 && (o.p.x.st[a].i.color != o.p.x.st[z].i.color || o.p.x.st[a].i.text_fill != o.p.x.st[z].i.text_fill || o.p.x.st[a].deco_c != o.p.x.st[z].deco_c) { return false }
+        let q = b
+        while q != NONE && o.p.t.b[q].k is .Text | .Inline { q = o.p.t.b[q].parent }
+        if q == NONE || q == o.p.t.root || q == body || o.p.t.b[q].lines.any({ l => !(l.ell is .None) }) { return false }
+        hits.push(q) }
+    let kept = false
+    for i in 0..moves.len() { let (k, a, z) = moves[i]
+        let users: u64 = 0
+        for s in o.p.x.of { if s == a { users += 1 } }
+        // Only this element has the style: it can change where it is.
+        if users == 0 { let v = o.p.x.st[z].clone()
+            o.p.x.st[a] = move v
+            o.p.x.of[k] = a
+            continue }
+        kept = true
+        let b = o.p.t.of[k]
+        o.p.t.b[b].st = z
+        for c in o.p.t.b[b].kids.clone() { if o.p.t.b[c].k == .Text { o.p.t.b[c].st = z } }
+        let h = hits[i]
+        for l in 0..o.p.t.b[h].lines.len() { for j in 0..o.p.t.b[h].lines[l].items.len() { let q = o.p.t.b[h].lines[l].items[j].b
+                if o.p.t.b[h].lines[l].items[j].st == a && (q == b || o.p.t.b[q].parent == b) { o.p.t.b[h].lines[l].items[j].st = z } } } }
+    if !kept { while o.p.x.st.len() > base { let _ = o.p.x.st.try_pop() } }
+    o.todo.light = true
+    if all { o.todo.whole = true
+        o.todo.inks = []
+        return true }
+    let stale: Vec<u8> = Vec.filled<u8>(o.p.t.b.len(), 0)
+    let area = NO_INK
+    for i in 0..hits.len() { let q = hits[i]
+        while q != NONE { stale[q] = 1
+            if q != hits[i] && o.p.spreads(q) { hits.push(q) }
+            q = o.p.t.b[q].parent } }
+    let inks = std.mem.take(mut o.todo.inks)
+    for q in hits { join4(mut area, inks[q]) }
+    if !o.p.ink_again(mut inks, stale) { o.todo.whole = true; return true }
+    for q in hits { join4(mut area, inks[q]) }
+    o.todo.inks = move inks
+    if area.2 > area.0 { if o.todo.hurt.2 <= o.todo.hurt.0 { o.todo.hurt = area } else { join4(mut o.todo.hurt, area) } }
+    true
+}
+fn p_out(p: Page, k: u64) -> bool { p.d.nodes[k].ns != .Html || k >= p.t.of.len() || p.t.of[k] == NONE }
 /// A box as it was before any layout.
 fn renewed(move q: Bx) -> Bx { Bx { k: q.k, st: q.st, node: q.node, parent: q.parent, kids: move q.kids, text: move q.text, rk: q.rk, url: move q.url, img: move q.img, anon: q.anon, pseudo: q.pseudo, off: q.off, gi: q.gi, cut_l: q.cut_l, cut_r: q.cut_r,
         alt: q.alt, marker: q.marker, mark: q.mark, cspan: q.cspan, rspan: q.rspan, inl: q.inl, br: q.br, ruby: q.ruby, wbr: q.wbr, rtail: q.rtail, ctl: q.ctl, tri: q.tri, first: q.first } }
@@ -291,6 +356,7 @@ fn Page.restyle(mut p: Page, looks: Vec<u64>, mut moves: Vec<(u64, u64, u64)>) -
             pes.push(std.mem.take(mut p.x.pes[k])) }
         if st[p.x.of[q]].disp == .None { continue }
         p.x.trees = true
+        p.x.around = []
         p.x.element(mut st, mut p.f, p.d, n, p.x.of[q], NONE, false)
         for i in 0..all.len() { let k = all[i]
             let now = p.x.of[k]
@@ -496,7 +562,7 @@ pub fn Doc.changed(mut o: Doc) -> Option<Rect> {
 fn Doc.hurt_pic(mut o: Doc, url: str) {
     if !o.todo.watch || o.todo.whole || o.todo.inks.len() != o.p.t.b.len() { o.todo.whole = true; return }
     let seen = false
-    for b in 0..o.p.t.b.len() { if o.p.t.b[b].k == .Repl && o.p.t.b[b].url == url && o.p.t.b[b].parent != NONE { seen = true
+    for b in 0..o.p.t.b.len() { if o.p.t.b[b].k == .Repl && dense(o.p.t.b[b].url).0 == url && o.p.t.b[b].parent != NONE { seen = true
             // Filters around spread it.
             let q = o.p.t.b[b].parent
             while q != NONE { if o.p.x.st[o.p.t.b[q].st].filter.len() > 0 { o.todo.whole = true }

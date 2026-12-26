@@ -209,14 +209,26 @@ fn Page.line_mat(p: Page, b: u64, li: u64, ix: f64, iy: f64, x: f64, y: f64) -> 
     Mat { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: x + ly + lh - (iy - ly), f: y + ix }
 }
 
-/// How far text on its side moves so that what holds it (its line, or the inline box around it) starts on a whole pixel.
+/// Whether an inline box is more than the text in it: what it shows or how it moves makes it a box of its own.
+fn Page.own_box(p: Page, k: u64) -> bool {
+    let s = p.t.b[k].st
+    if p.x.st[s].pos != .Static || p.x.st[s].bg.a > 0.0 || p.x.st[s].bg.cur || p.x.st[s].layers.img.any({ q => !(q is .None) }) || p.x.st[s].stacks() || p.x.st[s].shadow.len() > 0 || !(p.x.st[s].out_s is .None) { return true }
+    for i in 0..4 { if p.t.b[k].pad[i] != 0.0 || p.t.b[k].bor[i] != 0.0 || p.t.b[k].mar[i] != 0.0 { return true } }
+    false }
+/// How far text moves across the line (on its side, down the page) so that what holds it, an inline box or its line, starts on a whole pixel.
 fn Page.line_snap(p: Page, b: u64, li: u64, it: Item, m: Mat, cx: Cx) -> f64 {
+    let flat = m.a != 0.0
+    let k = it.b
+    while k != b && k != NONE {
+        if !flat || p.own_box(k) { for q in p.t.b[b].lines[li].items { if q.k == 1 && q.b == k {
+                    let v = if flat { m.f - it.y - it.base + q.y } else if m.b > 0.0 { m.f - it.x + q.x } else { m.f + it.x - q.x - q.w }
+                    return sn(v, cx) - v } } }
+        if !flat { break }
+        k = p.t.b[k].parent }
+    if flat { let v = m.f - it.y - it.base + p.t.b[b].lines[li].y
+        return sn(v, cx) - v }
     let from = p.t.b[b].lines[li].x0
     let to = from
-    if it.b != b { for q in p.t.b[b].lines[li].items { if q.k == 1 && q.b == it.b { from = q.x
-                to = q.x + q.w
-                let v = if m.b > 0.0 { m.f - it.x + from } else { m.f + it.x - to }
-                return sn(v, cx) - v } } }
     for q in p.t.b[b].lines[li].items { to = fmax(to, q.x + q.w) }
     let v = if m.b > 0.0 { m.f - it.x + from } else { m.f + it.x - to }
     sn(v, cx) - v
@@ -229,7 +241,9 @@ fn Page.text_item(mut p: Page, b: u64, li: u64, i: u64, x: f64, y: f64, mut c: C
     if i != NONE && p.t.b[it.b].marker { if p.x.st[s].i.list_type is "disc" | "circle" | "square" { p.bullet(it.b, x + it.x, y + it.y, mut c, cx); return } }
     p.pal_st = s
     let m = p.line_mat(b, li, it.x, it.y + it.base, x, y)
-    if m.a == 0.0 { m.f += p.line_snap(b, li, it, m, cx) }
+    let sink = p.line_snap(b, li, it, m, cx)
+    m.f += sink
+    p.sink = if m.a != 0.0 { sink } else { 0.0 }
     if p.t.b[b].tcy { p.combined(b, li, it, x, y, mut c, cx, only)
         return }
     p.text_at(b, li, it, m, i != NONE, mut c, cx, only)
@@ -502,7 +516,8 @@ fn Page.deco_ends(p: Page, q: u64, s: u64, t: f64, b: u64, li: u64, it: Item) ->
 }
 fn Page.deco_line(mut p: Page, d: Deco, it: Item, m: Mat, col: Color, mut c: Canvas, cx: Cx) {
     if col.a <= 0.0 || it.w <= 0.0 || d.hi <= d.lo { return }
-    let y = d.base + d.off
+    // Text sank to a whole pixel with its box; the lines did not.
+    let y = d.base + d.off - (if d.bits == 4 { 0.0 } else { p.sink })
     let flat = m.b == 0.0
     let t = d.t
     let free = m.f + y

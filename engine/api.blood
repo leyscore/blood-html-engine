@@ -357,6 +357,8 @@ pub fn Doc.provide_pixels(mut o: Doc, url: str, w: u64, h: u64, move px: Vec<u8>
     o.p.pics.push(move q)
     o.p.picmap.insert(url.clone(), o.p.pics.len() - 1)
 }
+/// Whether the page has a picture of this address.
+pub fn Doc.shows(o: Doc, url: str) -> bool { o.p.picmap.contains_str(url) }
 /// Has a picture painted as a hole through the page, so that another can move behind it, or as itself again.
 /// What the hole takes away waits in `unders`.
 pub fn Doc.set_hole(mut o: Doc, url: str, hole: bool) { o.hurt_pic(url)

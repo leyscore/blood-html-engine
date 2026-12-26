@@ -609,6 +609,7 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
     let marks: Vec<Mark> = []
     let plan: Vec<(u64, u64)> = []
     let settled = false
+    let shrinks: u64 = 0
     while i < c.steps.len() {
         // One line, from (step i, character ch_at).
         let ind: f64 = 0.0
@@ -624,6 +625,8 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
         let room = line_room(fl, by, bx, y, want, cw)
         p.lead = []
         let undo: Vec<Undo> = []
+        // Floats that found a place beside the start of this line: their step, and what was there before them.
+        let seated: Vec<(u64, Undo)> = []
         let si = i
         let sc = ch_at
         let ei = i
@@ -744,6 +747,7 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
                                 if p.fon() { if undo.len() == 0 { undo.push(Undo { fl: fl.clone(), fr: p.fr.clone(), y: if p.lead.len() > 0 { p.lead[0].0 } else { y } }) }
                                     undo[0].b.push(q.b)
                                     let _ = p.opened(by + y) }
+                                if any { seated.push((k, Undo { fl: fl.clone(), fr: if fon { p.fr.clone() } else { [] }, y, b: [q.b] })) }
                                 p.place_float(q.b, mut fl, by + y, bx, bx + cw, ch, bx - ox, by - oy)
                                 p.t.b[q.b].skip = true
                                 if any { stuck = true }
@@ -780,7 +784,7 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
             if stop && bi != NONE { ei = bi; ec = bc; hyphen = bh
                 // Boxes that open right after the break go with what they hold.
                 if c.steps[ei].k == 0 && c.steps[ei].a == bc || c.steps[ei].k == 3 { let z = ei
-                    while z > si + 1 && c.steps[z - 1].k is 1 | 6 && !(c.steps[z - 1].k == 6 && c.steps[z - 1].e > c.steps[z - 1].a) { z -= 1
+                    while z > si + 1 && c.steps[z - 1].k is 1 | 5 | 6 && !(c.steps[z - 1].k == 6 && c.steps[z - 1].e > c.steps[z - 1].a) { z -= 1
                         if c.steps[z].k == 1 { ei = z } } } }
             else { ei = c.steps.len(); ec = 0 }
             // Only the last resort: at least one character per line.
@@ -789,6 +793,15 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
         if plan.try_pop() is .Some(z) { ei = z.0; ec = if was.len() == 0 { z.1 } else if ei < c.steps.len() && z.1 <= rest.steps[ei].a { c.steps[ei].a } else { same_place(rest, c, ei, z.1) }; hyphen = false; forced = false
             if c.steps[ei].k == 3 || c.steps[ei].a == ec { while ei > si + 1 && c.steps[ei - 1].k == 1 { ei -= 1 } } }
         let wrapped = ei < c.steps.len() && !forced
+        // The line ends before them after all: they go with the next one.
+        later.retain({ q => !c.steps[ei..].any({ z => z.k == 5 && z.b == q }) })
+        for j in 0..seated.len() { if seated[j].0 < ei { continue }
+            fl = seated[j].1.fl.clone()
+            if fon { p.fr = seated[j].1.fr.clone() }
+            for z in j..seated.len() { p.t.b[seated[z].1.b[0]].skip = false }
+            undo = []
+            room = line_room(fl, by, bx, y, want, cw)
+            break }
         let ends = forced || ei >= c.steps.len()
         let scaled: Vec<Swap> = []
         let fit = p.x.st[p.t.b[b].st].i.fit
@@ -806,14 +819,17 @@ fn Page.inline_in(mut p: Page, b: u64, cw: f64, ch: f64, mut fl: Floats, bx: f64
             r.0 = fmax(r.0, 0.0)
             let li = p.t.b[b].lines.len() - 1
             if notes { r.0 += p.ruby_room(b, li, first) }
-            if fl.v.len() > 0 && r.0 > want + 0.001 { let q2 = line_room(fl, by, bx, y, r.0, cw)
-                if q2.0 > room.0 + 0.001 || q2.1 < room.1 - 0.001 { let _ = p.t.b[b].lines.try_pop()
+            if fl.v.len() > 0 && (r.0 > want + 0.001 || r.0 < want - 0.001 && fl.polys.len() > 0 && shrinks < 8) { let q2 = line_room(fl, by, bx, y, r.0, cw)
+                // Beside a shape, a line that turns out lower may also have more room.
+                if q2.0 > room.0 + 0.001 || q2.1 < room.1 - 0.001 || r.0 < want && (q2.0 < room.0 - 0.001 || q2.1 > room.1 + 0.001) { if r.0 < want { shrinks += 1 }
+                    let _ = p.t.b[b].lines.try_pop()
                     open = move open0
                     i = si
                     ch_at = sc
                     want = r.0
                     continue } }
             want = lh
+            shrinks = 0
             if fair && !settled { let n = marks.len()
                 marks[n - 1].room = room.1 - room.0 }
             if (tt & 1) != 0 && first { let d = p.t.b[b].lines[li].base - t_a
@@ -1002,7 +1018,7 @@ fn Page.words_of(p: Page, c: Ifc, i: u64, from: u64, end: u64, cw: f64) -> Words
     r }
 /// Better ends for the last lines of a paragraph that ends at step `end`, when its last line is one short word (`text-wrap: pretty`);
 /// with `bal`, better ends for all the lines of a paragraph of six lines at most (`text-wrap: balance`, which leaves what follows a forced break alone).
-/// Like Chromium: the least sum of squares of the room left, the last line not counted for `pretty`, and a single word on the last line as bad as 100 px of room. The first end comes last.
+/// Like Chromium: the least sum of squares of the room left, the last line not counted for `pretty`, and a single word on the last line costs 50 000. The first end comes last.
 fn Page.fair_ends(p: Page, c: Ifc, marks: Vec<Mark>, end: u64, cw: f64, bal: bool) -> Vec<(u64, u64)> {
     let none: Vec<(u64, u64)> = []
     if marks.len() < 2 || bal && marks.len() > 6 { return none }
@@ -1020,6 +1036,10 @@ fn Page.fair_ends(p: Page, c: Ifc, marks: Vec<Mark>, end: u64, cw: f64, bal: boo
     let n = at.len()
     let few = n
     if bal { for k in 0..end { if c.steps[k].k == 3 { few += 1 } } }
+    // Of three words on two lines, the narrower way is taken.
+    if bal && few == 3 && n == 3 && marks.len() == 2 { let one = fmax(a1[0] - a0[0] + marks[0].ind, a1[2] - a0[1])
+        let two = fmax(a1[1] - a0[0] + marks[0].ind, a1[2] - a0[2])
+        return if one < two - 0.0157 { [at[1]] } else { none } }
     if few < 4 || !bal && (at[n - 1].1 != marks[marks.len() - 1].c || a1[n - 1] - a0[n - 1] >= cw / 3.0) { return none }
     // Least cost of `e` words on `l` lines, at l * (n + 1) + e; lines past the last one known have its room.
     let most = marks.len() - m + 2
@@ -1033,7 +1053,7 @@ fn Page.fair_ends(p: Page, c: Ifc, marks: Vec<Mark>, end: u64, cw: f64, bal: boo
             for e in s + 1..n + 1 { let left = room - (a1[e - 1] - a0[s])
                 if left < -0.0157 && (bal || e - s > 1) { break }
                 left += rim[e - 1]
-                let v = was + (if e == n && !bal { 0.0 } else { left * left }) + (if e == n && e - s == 1 { 10000.0 } else { 0.0 })
+                let v = was + (if e == n && !bal { 0.0 } else { left * left }) + (if e == n && e - s == 1 { 50000.0 } else { 0.0 })
                 let k = (l + 1) * (n + 1) + e
                 // Of two equal ways, the one with the longer lines first.
                 if cost[k] < 0.0 || v < cost[k] + 0.001 { cost[k] = v
@@ -1442,7 +1462,10 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
             pcs[j].e = z
             shed = (j, shed.1 + pcs[j].w)
             pcs[j].w = 0.0
-            pcs[j].g = if z > a { p.glyphs_of(c, ts, a, z, sc, z) } else { [] }
+            // The space that goes had its pull on the letter before it, unless it ended the paragraph.
+            let after = e
+            while after < c.t.len() && c.csp[after] { after += 1 }
+            pcs[j].g = if z > a { p.glyphs_of(c, ts, a, z, sc, if after < c.t.len() && c.t[after] != 10 { e } else { z }) } else { [] }
             for g in pcs[j].g { pcs[j].w += g.adv }
             pcs[j].w = ceil64(pcs[j].w)
             shed.1 -= pcs[j].w
@@ -1465,7 +1488,7 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
                 tl.g = p.f.shape(p.x.st[ts].i, c.t[e - m..e], false)
                 pcs[j].e = e - m
                 pcs[j].w = ceil64(pcs[j].w - h - 0.015)
-                pcs[j].g = p.glyphs_of(c, ts, a, e - m, sc, e - m)
+                pcs[j].g = p.glyphs_of(c, ts, a, e - m, sc, e)
                 pcs.insert(j + 1, move tl) catch { _ => {} }
                 break }
             pcs[j].hang = h
@@ -1758,7 +1781,9 @@ fn Page.build_line(mut p: Page, b: u64, c: Ifc, si: u64, sc: u64, ei: u64, ec: u
         let at = Item { k: 1, b, st: s, x: x0 + (if crtl { hang } else { 0.0 }), y: top + la - p.line_fm(s).asc, w: vis, h: z.asc + z.desc, base: z.asc, el: true, er: true }
         items.insert(0, move at) catch { _ => {} } }
     let slide = if crtl { x0 - ox + total - (room.1 - ind) } else { x0 - ox - room.0 - ind }
-    for q in abs { p.static_at(q.0, ox + (if q.2 && p.x.st[p.t.b[q.0].st].was_inline { slide } else { 0.0 }), top, if q.3 > shed.0 { q.1 - shed.1 } else { q.1 }, cw, crtl, q.2, h, room) }
+    // One that was inline goes with the line, also when it comes before all the text.
+    for q in abs { let inl = p.x.st[p.t.b[q.0].st].was_inline
+        p.static_at(q.0, ox + (if inl { slide } else { 0.0 }), top, if q.3 > shed.0 { q.1 - shed.1 } else { q.1 }, cw, crtl, inl || q.2, h, room) }
     let vx = if crtl { x0 + hang } else { x0 }
     let n0 = c.t.len()
     let from = if si < c.steps.len() { umax(sc, c.steps[si].a) } else { n0 }
@@ -1852,7 +1877,9 @@ fn Page.static_at(mut p: Page, k: u64, ox: f64, top: f64, run: f64, cw: f64, rtl
     p.t.b[k].saw = 0.0
     p.t.b[k].sah = 0.0
     p.t.b[k].sal = p.static_sides(k, rtl)
-    if inl { let al = p.x.st[p.t.b[p.up(k)].st].i.align
+    // On a line, `justify-self` has nothing to say.
+    if inl { p.t.b[k].sal = (p.t.b[k].sal & 0xec) | (if rtl { 2 } else { 0 })
+         let al = p.x.st[p.t.b[p.up(k)].st].i.align
         p.t.b[k].sx = if rtl { ox + room.1 - run } else { ox + room.0 + run }
         if !some && !rtl { if al == .Center { p.t.b[k].sx = ox + (room.0 + room.1) / 2.0 } else if al is .Right | .End { p.t.b[k].sx = ox + room.1 } }
         p.t.b[k].sah = h
@@ -1954,7 +1981,7 @@ fn Page.inline_mm(mut p: Page, b: u64) -> (f64, f64) {
                 if sk < past { continue }
                 cur += e; seg += e; ink += e }
             3 => { if p.t.b[q.b].rcut { p.ruby_cut(q.b, false, 0.0, -1.0) }
-                let r = p.contrib(q.b)
+                let r = p.contrib_low(q.b)
                 lead = 0.0
                 if c.brk[q.a] >= 1 && q.a != taken { lo = fmax(lo, ink + re.1); seg = re.0 }
                 cur += r.1; seg += r.0; tail = 0.0; ink = seg
@@ -1972,7 +1999,7 @@ fn Page.inline_mm(mut p: Page, b: u64) -> (f64, f64) {
                 hi = fmax(hi, cur - tail + fl + re.1); lo = fmax(lo, ink + re.1); cur = re.0; seg = re.0; tail = 0.0; ink = re.0; fl = 0.0; lead = 0.0
                 if p.x.st[s].i.indent_each { cur += ind; seg += ind; ink += ind } }
             5 => { if p.x.st[p.t.b[q.b].st].initial_letter > 0.0 && p.t.b[q.b].pseudo { let _ = p.initial_size(q.b, b) }
-                let r = p.contrib(q.b)
+                let r = p.contrib_low(q.b)
                 if p.g[q.b].clear != 0 { hi = fmax(hi, cur - tail + fl); fl = 0.0 }
                 fl += r.1; lo = fmax(lo, r.0) }
             _ => {}
@@ -1994,7 +2021,7 @@ fn Page.inline_mm(mut p: Page, b: u64) -> (f64, f64) {
                     w += a
                     if c.csp[j] { tail += a } else { tail = 0.0 } } }
             1 => w += p.open_edge(q.b, 0.0), 2 => w += p.close_edge(q.b, 0.0),
-            3 => { w += p.contrib(q.b).1
+            3 => { w += p.contrib_low(q.b).1
                 tail = 0.0 }
             4 => { whole = false
                 break }

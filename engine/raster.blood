@@ -338,10 +338,15 @@ fn fill8(mut a: [u8], v: u8) { for i in 0..a.len() { a[i] = v } }
 /// What fills a shape. Colours are not premultiplied.
 /// `Hole` takes away what is there.
 pub enum Ink { Solid(Color), Grad(GradInk), Tex(TexInk), Hole }
-pub struct GradInk { kind: u8, m: Mat, repeat: bool, lut: Vec<f32>, t0: f64, t1: f64, r0: f64 = 0.0, r1: f64 = 0.0, fx: f64 = 0.0, fy: f64 = 0.0, focal: bool = false, reflect: bool = false, op: f64 = 1.0, hard: Vec<Stop> = [], at: Vec<f64> = [], sp: u8 = 0, hue: u8 = 0 }
+pub struct GradInk { kind: u8, m: Mat, repeat: bool, lut: Vec<f32>, t0: f64, t1: f64, r0: f64 = 0.0, r1: f64 = 0.0, fx: f64 = 0.0, fy: f64 = 0.0, focal: bool = false, reflect: bool = false, op: f64 = 1.0, hard: Vec<Stop> = [], at: Vec<f64> = [], sp: u8 = 0, ends: Vec<Blend> = [] }
 /// Texture: `m` goes from the device to texture pixels. `x`/`y` 0 clamp to edge, 1 repeat, 2 transparent outside.
 pub struct TexInk { w: u64, h: u64, px: Vec<u8>, m: Mat, nearest: bool, rx: u8 = 0, ry: u8 = 0, op: f64 = 1.0 }
 
+/// The pieces between the stops of a gradient that mixes in another space than sRGB.
+fn grad_ends(v: [Stop], sp: u8, hue: u8) -> Vec<Blend> { let o: Vec<Blend> = []
+    if sp == 0 || sp == 255 { return o }
+    for i in 1..v.len() { o.push(mix_ends(v[i - 1].c, v[i].c, sp, hue, true)) }
+    o }
 /// Colour of a gradient at `t`, premultiplied, as floats.
 fn grad_at(g: GradInk, t: f64) -> [f64; 4] {
     let n = g.hard.len()
@@ -370,7 +375,7 @@ fn grad_at(g: GradInk, t: f64) -> [f64; 4] {
     if g.sp == 255 { // SVG: straight interpolation, then premultiply.
         let k = x.a + (y.a - x.a) * f
         return [(x.r + (y.r - x.r) * f) * k, (x.g + (y.g - x.g) * f) * k, (x.b + (y.b - x.b) * f) * k, k] }
-    let c = mix_as(x, y, f, g.sp, g.hue, true)
+    let c = g.ends[i].at(f)
     [fclamp(c.r, 0.0, 1.0) * c.a, fclamp(c.g, 0.0, 1.0) * c.a, fclamp(c.b, 0.0, 1.0) * c.a, c.a]
 }
 fn grad_t(g: GradInk, x: f64, y: f64) -> f64 {

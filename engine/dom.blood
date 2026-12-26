@@ -22,6 +22,8 @@ pub struct Node {
 
 pub struct Dom {
     pub nodes: Vec<Node> = []
+    /// Width and height of the window, for the images that depend on it.
+    view: [f64; 2] = [800.0; 2]
     pub quirks: bool = false
     /// Language that the page announces in a `meta`.
     lang: str = ""

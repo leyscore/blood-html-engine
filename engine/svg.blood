@@ -415,6 +415,8 @@ fn Page.svg_box(mut p: Page, b: u64, n: u64, xx: f64, yy: f64, w0: f64, h0: f64,
     let q = cx
     let ax = p.x.st[s].ovx
     let ay = p.x.st[s].ovy
+    // The outermost element of a drawing always ends at its box.
+    if b == p.t.root { ax = .Hidden; ay = .Hidden }
     if ax != .Visible || ay != .Visible {
         let v = p.x.st[s].clip_margin
         let pd: [f64; 4] = if p.x.st[s].margin_box == 1 { [0.0; 4] } else { p.t.b[b].pad }
@@ -478,6 +480,13 @@ fn Page.sv_draw(mut p: Page, n: u64, x0: Sx, mut c: Canvas) {
             p.filter_room(s, Fc { m: x.cx.m, bb: p.sv_bbox(n, x), vw: x.w, vh: x.h, x: 0, y: 0, w: 0, h: 0 }, mut g)
             let q = x.cx.m.box_(g.0, g.1, g.2 - g.0, g.3 - g.1)
             if g.2 > g.0 && (q.2 - q.0) * (q.3 - q.1) < 1.6e7 { r = Ir { x0: imin(r.x0, floor(q.0).to_i64()), y0: imin(r.y0, floor(q.1).to_i64()), x1: imax(r.x1, ceil(q.2).to_i64()), y1: imax(r.y1, ceil(q.3).to_i64()) } } }
+        // Nothing shows outside the regions of its filters or of its mask.
+        if fx && p.x.st[s].filter.all({ f => if f is .Url(u) { p.filter_node(u) != NONE } else { false } }) { let g: (f64, f64, f64, f64) = EMPTY
+            p.filter_room(s, Fc { m: x.cx.m, bb: p.sv_bbox(n, x), vw: x.w, vh: x.h, x: 0, y: 0, w: 0, h: 0 }, mut g)
+            r = if g.2 > g.0 && g.3 > g.1 { r.cut(near_box(x.cx.m, g)) } else { Ir { x0: 0, y0: 0, x1: 0, y1: 0 } } }
+        if mask && !fx { for i in p.x.st[s].mask.img.clone() { if i is .Url(u) { let k = p.by_id(hash_id(u))
+                    if k != NONE && p.d.nodes[k].tag == "mask" { let g = p.mask_region(k, p.sv_bbox(n, x), x)
+                        r = r.cut(near_box(x.cx.m, (g.0, g.1, g.0 + g.2, g.1 + g.3))) } } } }
         if !r.empty() && r.x1 - r.x0 < 20000 && r.y1 - r.y0 < 20000 {
             let cl = std.mem.take(mut c.cl)
             c.s.push(Surf.make(r.x0, r.y0, (r.x1 - r.x0).to_u64(), (r.y1 - r.y0).to_u64()))
@@ -849,15 +858,23 @@ fn Surf.cut_by(mut s: Surf, m: Mask) {
             if a == 255 { continue }
             for z in 0..4 { s.px[o + z] = mul255(s.px[o + z].to_u32(), a).to_u8() } } }
 }
-/// Draws the content of a `mask`. True when its opacity counts rather than its light.
-fn Page.mask_draw(mut p: Page, k: u64, bb: (f64, f64, f64, f64), x: Sx, mut c: Canvas) -> bool {
+/// The whole pixels around a box, with two more on each side.
+fn near_box(m: Mat, b: (f64, f64, f64, f64)) -> Ir { let q = m.box_(b.0, b.1, b.2 - b.0, b.3 - b.1)
+    Ir { x0: floor(fclamp(q.0, -1.0e6, 1.0e6)).to_i64() - 2, y0: floor(fclamp(q.1, -1.0e6, 1.0e6)).to_i64() - 2, x1: ceil(fclamp(q.2, -1.0e6, 1.0e6)).to_i64() + 2, y1: ceil(fclamp(q.3, -1.0e6, 1.0e6)).to_i64() + 2 } }
+/// The region of a `mask`: its corner and its size.
+fn Page.mask_region(p: Page, k: u64, bb: (f64, f64, f64, f64), x: Sx) -> (f64, f64, f64, f64) {
     let user = p.d.attr_or(k, "maskUnits", "") == "userSpaceOnUse"
     let w = if user { x.w } else { 1.0 }
     let h = if user { x.h } else { 1.0 }
     let bw = bb.2 - bb.0
     let bh = bb.3 - bb.1
     let q = (p.svl(k, "x", w, -0.1 * w), p.svl(k, "y", h, -0.1 * h), p.svl(k, "width", w, 1.2 * w), p.svl(k, "height", h, 1.2 * h))
-    if !user { q = (bb.0 + q.0 * bw, bb.1 + q.1 * bh, q.2 * bw, q.3 * bh) }
+    if user { q } else { (bb.0 + q.0 * bw, bb.1 + q.1 * bh, q.2 * bw, q.3 * bh) } }
+/// Draws the content of a `mask`. True when its opacity counts rather than its light.
+fn Page.mask_draw(mut p: Page, k: u64, bb: (f64, f64, f64, f64), x: Sx, mut c: Canvas) -> bool {
+    let bw = bb.2 - bb.0
+    let bh = bb.3 - bb.1
+    let q = p.mask_region(k, bb, x)
     let y = x
     y.deep += 1
     let keep = c.cl.len()

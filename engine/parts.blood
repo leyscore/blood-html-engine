@@ -1,6 +1,31 @@
 /// Sliders, bars and colour wells that a page gives its own look: their parts become ordinary boxes.
 namespace engine
 
+/// Elements with a box of their own make take only some kinds of `display`.
+fn own_box(mut s: Style, d: Dom, n: u64) {
+    if s.disp is .None | .Block | .InlineBlock { return }
+    if s.disp == .Inline && !(d.nodes[n].tag is "fieldset" | "legend") { return }
+    let part = s.disp is .Cell | .Caption | .Row | .RowGroup | .HeadGroup | .FootGroup | .Col | .ColGroup
+    if d.nodes[n].ns == .Svg { if d.nodes[n].tag == "svg" && (part || s.disp == .RubyText) { s.disp = .Block }
+        // In a drawing, groups give way to what they hold and the rest goes away.
+        if s.disp == .Contents { let p = d.nodes[n].parent
+            let inner = p != NONE && d.nodes[p].ns == .Svg && d.nodes[p].tag != "foreignObject"
+            if inner && d.nodes[n].tag is "svg" | "g" | "use" | "tspan" { s = Style { i: s.i.clone(), disp: .Contents } } else { s.disp = .None } }
+        return }
+    if d.nodes[n].ns != .Html { return }
+    match d.nodes[n].tag {
+        "button" | "input" | "select" | "textarea" | "meter" | "progress" => {
+            if part || s.disp == .Ruby { s.disp = .InlineBlock } else if s.disp == .RubyText { s.disp = .Block }
+            else if s.disp == .Contents && d.nodes[n].tag != "button" { s.disp = .None }
+            else if d.nodes[n].tag == "textarea" { if s.disp is .Flex | .Grid { s.disp = .Block } else if s.disp is .InlineFlex | .InlineGrid { s.disp = .InlineBlock } } }
+        "img" | "video" | "canvas" | "iframe" => { if part || s.disp == .RubyText { s.disp = .Block } }
+        "fieldset" => { if s.disp is .Inline | .Ruby { s.disp = .InlineBlock } else if part || s.disp is .Table | .RubyText { s.disp = .Block } }
+        "legend" => { let p = d.nodes[n].parent
+            if p == NONE || !d.is_tag(p, "fieldset") || s.disp == .Contents { return }
+            if part || s.disp is .Inline | .Ruby | .RubyText { s.disp = .Block } }
+        _ => {}
+    }
+}
 /// What a control does not take from the page while it keeps the look of the browser.
 fn tame(mut s: Style, d: Dom, n: u64) {
     if s.disp == .Inline && !(d.nodes[n].tag == "input" && lower(d.attr_or(n, "type", "")) == "image") { s.disp = .InlineBlock

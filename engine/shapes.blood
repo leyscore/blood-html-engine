@@ -53,7 +53,10 @@ fn Page.float_shape(mut p: Page, k: u64, x: f64, y: f64, w: f64, h: f64, mut fl:
                     if kind == 2 { r = inner_rad(r, d) } }
                 out = rim(rx, ry, rw, rh, fit_rad(r, rw, rh)) }
             z => { let .Some(q) = shape_path(z, rx, ry, rw, rh) else { return NONE }
-                out = q.0.map(Mat {}) } } }
+                out = q.0.map(Mat {})
+                // A round or rectangular shape without any area holds nothing back.
+                if mg <= 0.0 && z is .Inset | .Circle | .Ellipse { let r = out.bounds()
+                    if r.2 - r.0 <= 0.0 || r.3 - r.1 <= 0.0 { out = Path { ops: [], pts: [] } } } } } }
     if mg > 0.0 && out.ops.len() > 0 { let q = out.stroke(mg * 2.0, 0, 1, 4.0, [], 0.0, 0.1)
         out.join(q) }
     // To the axes of the line.

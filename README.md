@@ -12,8 +12,8 @@ Measured on 26 December 2026 against Chromium 159 on Linux, with the same fonts:
 
 | Test | Passed |
 | --- | --- |
-| Web Platform Tests, rendering | 16,895 of 17,431 (96.9 %) |
-| Among them, tests never looked at while writing the engine | 2,231 of 2,449 (91.1 %) |
+| Web Platform Tests, rendering | 16,972 of 17,431 (97.4 %) |
+| Among them, tests never looked at while writing the engine | 2,247 of 2,449 (91.8 %) |
 | Real pages with 0.2 % of different pixels or fewer | 54 of 56 |
 
 What these numbers mean:
@@ -28,7 +28,7 @@ What these numbers mean:
 - Blocks, inline text, floats, positioned boxes, flex, grid and subgrid, tables, columns, writing modes, right-to-left text.
 - Fonts read directly: TrueType, CFF, variable, colour and web fonts, with shaping, ligatures and hyphenation.
 - Gradients, shadows, filters, `backdrop-filter`, masks, clip paths, blend modes, 2D and 3D transforms.
-- SVG, inside a page or as an image. PNG, JPEG, WebP and GIF pictures.
+- SVG, inside a page or as an image. PNG, JPEG, WebP, GIF and AVIF pictures, with their colour profiles.
 - Changing a page in place: only what moved is laid out and painted again.
 
 Not there: JavaScript, video, frames, printing. Still weak: breaking complex boxes across columns, and line breaking in Thai,
@@ -70,8 +70,8 @@ example.
 | `engine/shot/` | The command line |
 | `engine/bench/` | Measures how long a page or a change takes |
 
-It is developed on Linux. On a Windows 11 PC, with the same fonts, its 25,597 test pictures were the same as on Linux, pixel for
-pixel. macOS has not been measured yet.
+It is developed on Linux. On a Windows 11 PC and on a Mac mini M4, with the same fonts, its 25,597 test pictures were the
+same as on Linux, pixel for pixel (measured on earlier builds of the same day).
 
 ## Licence
 

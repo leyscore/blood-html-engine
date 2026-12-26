@@ -85,8 +85,13 @@ pub fn Doc.paint_node(mut o: Doc, num: u32, scale: f64) -> Surf {
 
 fn Page.body_box(p: Page) -> u64 { let r = p.t.root
     if r == NONE || p.t.b[r].node == NONE || p.d.nodes[p.t.b[r].node].tag != "html" { return NONE }
-    for k in p.t.b[r].kids { let n = p.t.b[k].node
-        if n != NONE && !p.t.b[k].pseudo && p.d.nodes[n].tag == "body" && p.d.nodes[n].ns == .Html { return k } }
+    p.body_under(r) }
+/// The box of the body among what a box holds, also past the parts that a table adds.
+fn Page.body_under(p: Page, b: u64) -> u64 {
+    for k in p.t.b[b].kids { let n = p.t.b[k].node
+        if n != NONE && !p.t.b[k].pseudo && p.d.nodes[n].tag == "body" && p.d.nodes[n].ns == .Html { return k }
+        if n == NONE && p.t.b[k].anon && p.x.st[p.t.b[k].st].disp is .Row | .Cell { let q = p.body_under(k)
+            if q != NONE { return q } } }
     NONE }
 fn has_bg(s: Style) -> bool { if s.col(s.bg).a > 0.0 { return true }
     for i in s.layers.img { if !(i is .None) { return true } }

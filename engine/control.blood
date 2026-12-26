@@ -45,8 +45,9 @@ fn Page.text_width(mut p: Page, i: Inh, s: str) -> f64 { let w: f64 = 0.0
 /// Gives the controls the content size they have by themselves.
 /// For the boxes that `some` marks, or all.
 fn Page.control_sizes(mut p: Page, some: [bool]) {
-    for b in 0..p.t.b.len() { let k = p.t.b[b].ctl
-        if k == 0 || k is 5 | 9 | 10 || some.len() > 0 && !some[b] { continue }
+    for b in 0..p.t.b.len() { if some.len() > 0 && !some[b] { continue }
+        let k = p.t.b[b].ctl
+        if k == 0 || k is 5 | 9 | 10 { continue }
         let s = p.t.b[b].st
         let n = p.t.b[b].node
         let i = p.x.st[s].i.clone()
@@ -66,7 +67,7 @@ fn Page.control_sizes(mut p: Page, some: [bool]) {
                 p.t.b[b].cwid = ceil(a * (if c > 0.0 { c } else { 20.0 })) + bar
                 p.t.b[b].chei = lh * (if r > 0.0 { r } else { 2.0 }) }
             3 => { let w: f64 = 0.0
-                for o in option_list(p.d, n) { w = fmax(w, p.text_width(i, transform(p.d.attr_or(o, "label", squash(p.d.text_of(o))), i))) }
+                for o in option_list(p.d, n) { w = fmax(w, p.text_width(i, transform(if p.d.attr_or(o, "label", "") == "" { option_label(p.d, o) } else { p.d.attr_or(o, "label", "") }, i))) }
                 if p.d.has_attr(n, "multiple") { let q = p.text_width(i, "0 selected")
                     w = fmax(w, q)
                     if p.g[b].cisw == 0.0 { p.g[b].cisw = ceil(q) } }
