@@ -1,149 +1,58 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>HTML engine in Blood</title>
-<meta name="claude:search" content="A live demo of an HTML and CSS engine written in Blood, compiled to WebAssembly. Pick a sample page, edit its source or click a text on the canvas to retype it, and watch the engine lay it out and draw it, with its timings. A switch shows the same source drawn by the browser.">
+<title>Blood HTML Engine</title>
+<meta name="description" content="An HTML and CSS engine written in Blood, with no browser inside. Try it live: it draws the page, you edit it.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,700&family=Inter:wght@400;600&family=JetBrains+Mono&display=swap">
-<style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#120709);--ink:light-dark(#16090c,#f6eaec);--soft:light-dark(#6b5459,#b99aa1);--line:light-dark(#16090c26,#f6eaec2b);--red:light-dark(#b8123a,#ff4b73);--pit:#2a040e}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
-header,footer{max-width:1400px;margin:auto;padding:28px max(3vw,16px) 20px}
-h1{font:700 clamp(30px,4vw,46px)/1.05 Archivo,sans-serif;font-stretch:112%;margin:0 0 10px;text-wrap:balance}
-p{margin:0;max-width:66ch;color:var(--soft)}
-a{color:var(--red)}
-.pit{background:var(--pit);color:#f6eaec;padding:16px max(3vw,16px) 24px}
-.in{max-width:1400px;margin:auto}
-.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
-button{font:600 15px/1 inherit;font-family:inherit;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #f6eaec33;background:none;color:inherit;cursor:pointer}
-button[aria-pressed=true]{background:#f6eaec;color:#2a040e}
-button:hover{border-color:#f6eaec}
-:focus-visible{outline:3px solid #ff4b73;outline-offset:2px}
-.two{margin-left:auto;display:flex;gap:8px}
-.work{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:16px;align-items:stretch}
-label{display:block;font-size:14px;margin-bottom:6px;color:#e5c6cd}
-.src{display:flex;flex-direction:column}
-textarea{flex:1;width:100%;min-height:300px;resize:vertical;font:13px/1.55 "JetBrains Mono",monospace;background:#16020799;color:#f6eaec;border:1px solid #f6eaec33;border-radius:8px;padding:12px;tab-size:2}
-.view{position:relative;overflow:hidden;border-radius:6px;background:#fff}
-canvas{display:block;width:100%;cursor:default}
-iframe{position:absolute;inset:0 auto auto 0;border:0;transform-origin:0 0;background:#fff}
-#mark{position:absolute;pointer-events:none;outline:2px solid #ff4b73}
-#edit:focus{outline:none}
-#edit{position:absolute;font:16px/1.4 Inter,sans-serif;padding:8px 10px;border:2px solid #b8123a;border-radius:6px;background:#fff;color:#16090c;box-shadow:0 8px 24px #0006}
-#say{min-height:1.5em;margin-top:12px;font-variant-numeric:tabular-nums;color:#f6eaec}
-dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:24px;margin:8px 0 28px}
-dt{font:700 30px/1.1 Archivo,sans-serif;font-stretch:112%;color:var(--red)}dd{margin:6px 0 0;font-size:15px}
-footer p+p{margin-top:10px}
-[hidden]{display:none!important}
-@media(max-width:860px){.work{grid-template-columns:minmax(0,1fr)}.src{order:2}.two{margin-left:0}}
-</style></head><body>
-<header><h1>A web page, drawn without the browser</h1>
-<p>This engine is written in Blood and runs here as WebAssembly. It reads the HTML and CSS, lays the page out and hands back the pixels you see. Click a text to retype it, or edit the source.</p></header>
-<main class="pit"><div class="in">
-<div class="bar"><span id="tabs" class="bar" style="margin:0"></span><span class="two"><button id="by-engine" aria-pressed="true">This engine</button><button id="by-browser" aria-pressed="false">Your browser</button></span></div>
-<div class="work"><div class="src"><label for="source">Source</label><textarea id="source" spellcheck="false" autocomplete="off"></textarea></div>
-<div><label id="what">Drawn by the engine</label><div class="view" id="view"><canvas id="canvas" role="img" aria-label="The page, drawn by the engine"></canvas><iframe id="frame" title="The same page, drawn by your browser" sandbox hidden></iframe><div id="mark" hidden></div><input id="edit" aria-label="New text" hidden></div></div></div>
-<div id="say" role="status">Loading the engine…</div></div></main>
-<footer><dl>
-<div><dt>56 of 56</dt><dd>test pages come out the same, pixel for pixel, as from the engine built for Linux.</dd></div>
-<div><dt>2 MB</dt><dd>to download, compressed. 4.9 MB once open.</dd></div>
-<div><dt>0 imports</dt><dd>The module asks nothing of its host: no file, no network, no clock.</dd></div>
-<div><dt>About 3×</dt><dd>slower here than the same engine built for Linux, on the designs measured.</dd></div></dl>
-<p>It is experimental. It runs no JavaScript, and has been tried in Chromium only. Measured on 1 January 2027. The sample pages are made up.</p>
-<p>MIT licence. <a href="https://github.com/leyscore/blood-html-engine">Source on GitHub</a>, made by the team behind Kalka.</p></footer>
-<script type="module">
-import { load } from './page.js'
-import { samples } from './samples.js'
-const $ = i => document.getElementById(i), canvas = $('canvas'), view = $('view'), source = $('source'), edit = $('edit'), mark = $('mark'), frame = $('frame')
-const fontFiles = ['inter.woff2', 'inter-symbols.woff2', 'gelasio-400.woff2', 'gelasio-500.woff2', 'gelasio-700.woff2'], files = new Map()
-const bytes = async u => new Uint8Array(await (await fetch(u)).arrayBuffer())
-const data = b => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return 'data:font/woff2;base64,' + btoa(s) }
-let page, now, ratio = 1, turn = 0, timer, target = 0, own = false
+<meta name="theme-color" content="#0f0d0e">
+<meta property="og:title" content="Blood HTML Engine"><meta property="og:description" content="HTML and CSS to pixels, with no browser inside. Try it live.">
+<meta property="og:url" content="https://leyscore.github.io/blood-html-engine/"><meta property="og:image" content="https://leyscore.github.io/blood-html-engine/a/share.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="a/drop.svg" type="image/svg+xml"><link rel="preload" href="a/onest.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css"></head><body>
+<nav class="nav"><a class="logo" href="#top"><img src="a/drop.svg" alt="" width="30" height="33"><span><b>Blood</b> HTML Engine</span></a><a class="go small" href="https://github.com/leyscore/blood-html-engine">GitHub</a></nav>
 
-const say = t => { $('say').textContent = t }
-const where = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / ratio, (e.clientY - r.top) / ratio] }
-const put = (el, b) => { el.style.left = b.x * ratio + 'px'; el.style.top = b.y * ratio + 'px' }
+<main id="top">
+<section class="hero">
+  <h1>A web page, drawn without the browser</h1>
+  <p class="lead">An HTML and CSS engine written in Blood. It is drawing the page below: click a text and retype it.</p>
+  <div class="sheet">
+    <div class="top"><i></i><i></i><i></i><div class="seg" id="tabs" role="group" aria-label="Sample page"></div>
+      <div class="seg who" role="group" aria-label="Drawn by"><button id="by-engine" aria-pressed="true">This engine</button><button id="by-browser" aria-pressed="false">Your browser</button></div></div>
+    <div class="work"><div class="src"><label class="sr" for="source">Source of the page</label><textarea id="source" spellcheck="false" autocomplete="off"></textarea></div>
+      <div class="view" id="view"><canvas id="canvas" role="img" aria-label="The page, drawn by the engine"></canvas><iframe id="frame" title="The same page, drawn by your browser" sandbox hidden></iframe><div id="mark" hidden></div><input id="edit" aria-label="New text" hidden></div></div>
+    <div class="foot"><span id="say" role="status">Loading the engine, 2 MB…</span><span class="sr" id="what"></span></div>
+  </div>
+</section>
+<canvas class="pool" id="pool" aria-hidden="true"></canvas>
 
-async function draw(change) {
-  const mine = ++turn
-  ratio = view.clientWidth / now.width
-  const a = performance.now()
-  change?.()
-  await page.ready()
-  if (mine !== turn) return
-  const b = performance.now()
-  const im = page.paint({ scale: Math.min(ratio * devicePixelRatio, 2), full: true })
-  const c = performance.now()
-  canvas.width = im.width; canvas.height = im.height
-  canvas.getContext('2d').putImageData(im, 0, 0)
-  say(`Laid out in ${(b - a).toFixed(1)} ms, drawn in ${(c - b).toFixed(1)} ms. ${im.width} × ${im.height} pixels.`)
-  if (own) showBrowser()
-}
-function showBrowser() {
-  let h = source.value
-  for (const [f, b] of files) h = h.replaceAll(`url(${f})`, `url(${b.data ??= data(b.raw)})`)
-  frame.srcdoc = h
-  frame.style.width = now.width + 'px'; frame.style.height = canvas.clientHeight / ratio + 'px'; frame.style.transform = `scale(${ratio})`
-}
-function pick(s) {
-  now = s; source.value = s.html; close()
-  for (const b of $('tabs').children) b.setAttribute('aria-pressed', b.dataset.id === s.id)
-  return draw(() => { page.load(s.html); page.resize(s.width, s.height) })
-}
-function side(b) {
-  own = b; frame.hidden = !b; close(); mark.hidden = true
-  $('by-browser').setAttribute('aria-pressed', b); $('by-engine').setAttribute('aria-pressed', !b)
-  $('what').textContent = b ? 'Drawn by your browser, from the same source' : 'Drawn by the engine'
-  if (b) showBrowser()
-}
-function close() { edit.hidden = true; target = 0 }
+<section class="red"><div class="in">
+  <div class="title"><h2>12 designs, from a cold start</h2><details class="tip"><summary aria-label="How this was measured">?</summary><p>Our 12 test designs. Each one starts a new process and ends as a PNG, replayed at the measured speed. Linux, 4 cores, no graphics card. Chromium and Servo also carry JavaScript, network and video. 26 December 2026.</p></details></div>
+  <div id="race"></div>
+  <button class="again" id="again">Run it again</button>
+</div></section>
 
-// The place in the source of a text seen on the page: the same words may be there several times.
-function place(node) {
-  const t = page.text(node), at = []
-  let k = 0
-  for (let n = 1; n < node; n++) if (page.text(n) === t) k++
-  for (let i = source.value.indexOf('>' + t + '<'); i >= 0; i = source.value.indexOf('>' + t + '<', i + 1)) at.push(i + 1)
-  return k < at.length ? [at[k], at[k] + t.length] : null
-}
-let span = null
-canvas.addEventListener('pointermove', e => {
-  if (!page || target) return
-  const n = page.textAt(...where(e)), b = n && page.box(n)
-  mark.hidden = !b; canvas.style.cursor = b ? 'text' : 'default'
-  if (b) { put(mark, b); mark.style.width = b.width * ratio + 'px'; mark.style.height = b.height * ratio + 'px' }
-})
-canvas.addEventListener('pointerleave', () => { if (!target) mark.hidden = true })
-canvas.addEventListener('click', e => {
-  const n = page?.textAt(...where(e)), b = n && page.box(n)
-  close(); mark.hidden = true
-  if (!b || !(span = place(n))) return
-  target = n; edit.value = page.text(n); edit.hidden = false
-  const w = Math.min(Math.max(b.width * ratio + 40, 180), view.clientWidth)
-  edit.style.width = w + 'px'
-  put(edit, { x: Math.max(0, Math.min(b.x, (view.clientWidth - w) / ratio)), y: b.y + b.height + 46 / ratio < view.clientHeight / ratio ? b.y + b.height + 6 / ratio : Math.max(0, b.y - 50 / ratio) })
-  edit.focus(); edit.select()
-})
-edit.addEventListener('input', () => {
-  const t = edit.value.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  source.value = source.value.slice(0, span[0]) + t + source.value.slice(span[1]); span[1] = span[0] + t.length
-  draw(() => page.become(source.value))
-})
-edit.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') close() })
-edit.addEventListener('blur', close)
-source.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => draw(() => page.become(source.value)), 60) })
-$('by-engine').onclick = () => side(false)
-$('by-browser').onclick = () => side(true)
-for (const s of samples) { const b = document.createElement('button'); b.textContent = s.name; b.dataset.id = s.id; b.onclick = () => pick(s); $('tabs').append(b) }
+<section class="band">
+  <div class="split"><h2>57 pages out of 57, drawn like Chrome</h2><p>The 40 official Bootstrap examples, two long web standards, 12 designs and 3 grids. A page counts when 0.2&nbsp;% of its pixels or fewer differ from Chrome.</p></div>
+  <div class="walls" id="walls"></div>
+</section>
 
-try {
-  const [engine, sans, serif] = await Promise.all([load('./engine.wasm'), bytes('./LiberationSans-Regular.ttf'), bytes('./LiberationSerif-Regular.ttf'),
-    ...fontFiles.map(async f => files.set(f, { raw: await bytes('./' + f) }))])
-  page = engine.open('<p>', { fetch: async u => files.get(u.split('/').pop())?.raw ?? null })
-  page.font('sans', sans); page.font('serif', serif)
-  let last
-  await pick(samples[0])
-  new ResizeObserver(() => { const w = view.clientWidth; if (last && w !== last) draw(); last = w }).observe(view)
-} catch (e) { say('The engine could not start here: ' + e.message) }
-</script></body></html>
+<section class="band use">
+  <div class="split"><h2>Two megabytes, and it asks for nothing</h2><p>One WebAssembly module, 2&nbsp;MB once compressed, with no imports: no file, no network, no clock. You give it HTML and fonts, it gives back pixels.</p></div>
+  <div class="code"><div class="top"><div class="seg" role="group" aria-label="Where you use it"><button data-code="web" aria-pressed="true">In a browser</button><button data-code="cli" aria-pressed="false">Command line</button></div><button class="copy" id="copy">Copy</button></div>
+<pre id="web"><code>import { load } from './page.js'
+
+const engine = await load('engine.wasm')
+const page = engine.open(html, { width: 1280, height: 800 })
+page.font('sans', bytesOfAFont)
+await page.ready()
+
+context.putImageData(page.paint(), 0, 0)</code></pre><pre id="cli" hidden><code>blood build engine.shot.main -o blood-html-engine
+
+./blood-html-engine shot page.html -o page.png --width 1280 --height 800</code></pre></div>
+  <ul class="not"><li><b>No JavaScript.</b> It draws pages, it does not run them.</li><li><b>Still experimental.</b> In a browser, it has only been tried in Chromium.</li><li><b>Slower here than at home.</b> About three times the Linux build.</li></ul>
+</section>
+</main>
+
+<footer class="end"><div class="in"><h2>Take it, it’s MIT</h2><a class="go" href="https://github.com/leyscore/blood-html-engine">Get it on GitHub</a></div><canvas class="pool" id="pool2" aria-hidden="true"></canvas></footer>
+<script type="module" src="demo.js"></script>
+<script type="module" src="show.js"></script>
+</body></html>
