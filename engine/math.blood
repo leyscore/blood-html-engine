@@ -90,7 +90,7 @@ fn math_hints(d: Dom, n: u64) -> Vec<Decl> {
     }
     if g == "mspace" && (hi != "" || lo != "") { let z = "0px"
         o.push(dcl("height", "calc(max(0px,${if hi == "" { z } else { hi }}) + max(0px,${if lo == "" { z } else { lo }}))")) }
-    if own != "" { o.push(dcl("-kalka-math", own)) }
+    if own != "" { o.push(dcl("-x-math", own)) }
     o
 }
 /// Whether `v` is one number with its unit, a share, or zero.

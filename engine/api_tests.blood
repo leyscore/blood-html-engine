@@ -6,16 +6,16 @@ fn opened(html: str) -> Doc { let o = Doc.open(html, "", "about:blank", 400.0, 3
 fn near(a: f64, b: f64) -> bool { fabs(a - b) < 0.02 }
 
 test "boxes follow changes and transforms" {
-    let o = opened("<!doctype html><body style='margin:0'><div data-kalka-id=a style='width:100px;height:40px'></div><div data-kalka-id=b style='width:50px;height:20px;transform:translate(10px,5px) scale(2)'></div>")
-    let a = o.find("data-kalka-id", "a") ?? 0
-    let b = o.find("data-kalka-id", "b") ?? 0
+    let o = opened("<!doctype html><body style='margin:0'><div data-id=a style='width:100px;height:40px'></div><div data-id=b style='width:50px;height:20px;transform:translate(10px,5px) scale(2)'></div>")
+    let a = o.find("data-id", "a") ?? 0
+    let b = o.find("data-id", "b") ?? 0
     let r = o.box_of(b) ?? Rect {}
     assert(near(r.x, -15.0) && near(r.y, 35.0) && near(r.w, 100.0) && near(r.h, 40.0))
     o.set_style(a, "width:10px;height:100px")
     let _ = o.advance()
     let q = o.box_of(b) ?? Rect {}
     assert(near(q.y, 95.0))
-    let v = o.insert(a, 0, "<p data-kalka-id=c style='margin:0;height:7px'>")
+    let v = o.insert(a, 0, "<p data-id=c style='margin:0;height:7px'>")
     assert(v.len() == 1)
     o.move_to(b, a, 0)
     let _ = o.advance()
@@ -211,7 +211,7 @@ test "a sheet says where perspective puts a box, as Chromium does" {
 }
 
 test "a sheet in a scope only touches what its root holds" {
-    let html = "<style>p{margin:0;width:60px;height:3px}@scope ([data-kalka-web=\"a\"]) to (.hole) {:scope{width:300px} p{width:11px} .hole{height:9px} > .x{width:12px}}@scope (.near) {p{width:22px}}</style><div id=o><p id=z></p><div id=r data-kalka-web=a><p id=p></p><p id=x class=x></p><div class=near><p id=n></p></div><div class=hole><p id=h></p></div></div></div>"
+    let html = "<style>p{margin:0;width:60px;height:3px}@scope ([data-web=\"a\"]) to (.hole) {:scope{width:300px} p{width:11px} .hole{height:9px} > .x{width:12px}}@scope (.near) {p{width:22px}}</style><div id=o><p id=z></p><div id=r data-web=a><p id=p></p><p id=x class=x></p><div class=near><p id=n></p></div><div class=hole><p id=h></p></div></div></div>"
     let o = Doc.open(html, "", "", 400.0, 200.0)
     let _ = o.advance()
     let want: [(str, f64); 6] = [("z", 60.0), ("r", 300.0), ("p", 11.0), ("x", 12.0), ("n", 22.0), ("h", 60.0)]

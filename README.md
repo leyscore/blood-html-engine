@@ -1,5 +1,5 @@
 <h1 align="center">
-  <a href="https://kalka.design"><img src="assets/readme/hero.webp" width="100%" alt="Blood HTML Engine: HTML and CSS to pixels. A display engine written in Blood, no browser inside."></a>
+  <img src="assets/readme/hero.webp" width="100%" alt="Blood HTML Engine: HTML and CSS to pixels. A display engine written in Blood, no browser inside.">
 </h1>
 
 <!-- film -->
@@ -18,7 +18,6 @@ https://github.com/user-attachments/assets/a4c259e7-0f50-4605-befa-77dbec794688
   <a href="#use-it"><img alt="Written in Blood" src="https://img.shields.io/badge/written%20in-Blood-B8123A?style=flat-square&labelColor=121214"></a>
   <a href="#close-to-chrome"><img alt="Model: Chromium 159" src="https://img.shields.io/badge/model-Chromium%20159-B8123A?style=flat-square&labelColor=121214"></a>
   <a href="#what-it-draws"><img alt="No JavaScript" src="https://img.shields.io/badge/JavaScript-none-B8123A?style=flat-square&labelColor=121214"></a>
-  <a href="https://kalka.design"><img alt="Kalka" src="https://img.shields.io/badge/made%20for-Kalka-B8123A?style=flat-square&labelColor=121214"></a>
 </p>
 
 <p align="center">
@@ -245,8 +244,4 @@ only been tried on Linux and, for one picture in six, with Wine: it has not been
 
 [MIT](LICENSE). What comes from others is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-<br />
-
-<p align="center">
-  <a href="https://kalka.design"><img src="assets/readme/footer.webp" width="100%" alt="kalka, made by Pixelers"></a>
-</p>
+First written for [Kalka](https://kalka.design). Nothing in it depends on Kalka: use it in any project.

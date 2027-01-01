@@ -1167,7 +1167,7 @@ pub fn set_prop(mut s: Style, p: Style, e: Env, name: str, t: [Tok]) -> bool {
             for x in t { if x.k == .Str { s.d = x.s.clone() } } }
         "math-style" => s.i.mbig = match w { "normal" => true, "compact" => false, _ => return false },
         "math-depth" => return read_math_depth(mut s, p, t, e),
-        "-kalka-math" => return read_math_lens(mut s, t, e),
+        "-x-math" => return read_math_lens(mut s, t, e),
         "orphans" | "widows" => { let .Some(v) = whole_num(t, e) else { return false }
             if v < 1.0 { return false }
             if n == "orphans" { s.i.orphans = v } else { s.i.widows = v } }

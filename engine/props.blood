@@ -302,7 +302,7 @@ pub fn copy_prop(mut d: Style, s: Style, name: str) -> bool {
         "text-indent" => { d.i.indent = s.i.indent; d.i.indent_hang = s.i.indent_hang; d.i.indent_each = s.i.indent_each }
         "text-transform" => d.i.tt = s.i.tt, "white-space-collapse" => d.i.ws = s.i.ws, "text-wrap-mode" => d.i.nowrap = s.i.nowrap, "text-wrap-style" => d.i.wrap_style = s.i.wrap_style,
         "word-break" => d.i.wb = s.i.wb, "overflow-wrap" => d.i.ow = s.i.ow, "line-break" => d.i.lb = s.i.lb, "hyphens" => d.i.hyphens = s.i.hyphens, "hyphenate-character" => d.i.hyphen_char = s.i.hyphen_char.clone(),
-        "math-style" => d.i.mbig = s.i.mbig, "math-depth" => d.i.mdepth = s.i.mdepth, "-kalka-math" => d.mlen = s.mlen.clone(),
+        "math-style" => d.i.mbig = s.i.mbig, "math-depth" => d.i.mdepth = s.i.mdepth, "-x-math" => d.mlen = s.mlen.clone(),
         "orphans" => d.i.orphans = s.i.orphans, "widows" => d.i.widows = s.i.widows,
         "ruby-align" => d.i.ra = s.i.ra, "ruby-position" => d.i.rp = s.i.rp, "ruby-overhang" => d.i.ro = s.i.ro,
         "tab-size" => { d.i.tab = s.i.tab; d.i.tab_len = s.i.tab_len }

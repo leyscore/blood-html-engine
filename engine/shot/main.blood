@@ -37,7 +37,7 @@ fn draw(path: str, w: f64, h: f64, fonts: Vec<engine.FontEntry>, mut keep: engin
             o.provide(u, move data)
         } }
     if boxes { let t: str = ""
-        for q in o.all_with("data-kalka-id") { if o.box_of(q.0) is .Some(r) { t.push("${q.1}\t${r.x}\t${r.y}\t${r.w}\t${r.h}\n") } }
+        for q in o.all_with("data-id") { if o.box_of(q.0) is .Some(r) { t.push("${q.1}\t${r.x}\t${r.y}\t${r.w}\t${r.h}\n") } }
         std.mem.swap(mut o.p.f, mut keep)
         let b: [u8] = t
         let v: Vec<u8> = []

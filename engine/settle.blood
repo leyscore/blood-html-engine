@@ -36,8 +36,8 @@ pub fn Doc.settled(mut o: Doc, name: str, files: Map<str, str>, sprites: [(str, 
         inner.retain { x => !x.0.starts_with("background") }
     }
     for x in outer { put(mut frame, x.0, x.1) }
-    w.out.push("<div data-kalka-name=\"${escaped(name)}\" style=\"${escaped(css_of(frame))}\">")
-    w.out.push("<div data-kalka-name=\"body\" style=\"${escaped(css_of(inner))}\">")
+    w.out.push("<div data-name=\"${escaped(name)}\" style=\"${escaped(css_of(frame))}\">")
+    w.out.push("<div data-name=\"body\" style=\"${escaped(css_of(inner))}\">")
     o.p.settle_kids(body, mut w)
     w.out.push("</div></div>")
     w.out
@@ -271,7 +271,7 @@ fn Page.settle_pseudo(mut p: Page, n: u64, name: str, mut w: Settling) {
     }
     let css = p.own_css(n, name, w.files)
     if css.len() == 0 && inside == "" { return }
-    w.out.push("<span data-kalka-name=\"$name\" style=\"${escaped(css_of(css))}\">$inside</span>")
+    w.out.push("<span data-name=\"$name\" style=\"${escaped(css_of(css))}\">$inside</span>")
 }
 
 /// Whether a picture that shows nothing itself holds what others are painted with.
@@ -361,7 +361,7 @@ fn Page.settle(mut p: Page, n: u64, mut w: Settling) {
     let to = if svg { tag.clone() } else if still { if tag == "video" && p.d.has_attr(n, "poster") { "img" } else { "div" } } else { lower(tag) }
     w.out.push("<$to")
     let name = p.d.attr_or(n, "aria-label", p.d.attr_or(n, "id", ""))
-    if name != "" && (!svg || tag == "svg") { w.out.push(" data-kalka-name=\"${escaped(name)}\"") }
+    if name != "" && (!svg || tag == "svg") { w.out.push(" data-name=\"${escaped(name)}\"") }
     if to == "img" {
         let from = if still { p.d.attr_or(n, "poster", "") } else { image_src(p.d, n) }
         let url = resolve_url(p.base, trim_ws(from))
@@ -386,12 +386,12 @@ test "each element carries what won for it" {
     let o = Doc.open("<!doctype html><title>T</title><style>:root{--ink:#123456} html{font-size:10px} body{margin:0;background:#eee} .card p{color:red;padding:1rem} .card .big{color:var(--ink);padding-left:10vw} .off{display:none} .tag::before{content:\"New\";color:blue}</style><div class=card>\n  <p class=big>One <b>two</b>\n three</p>\n  <p class=off>No</p><i class=tag>x</i><u style=\"flex-direction:column;flex:1;transform-origin:0 0;transform:none\">y</u></div><script>1</script>", "", "http://a.b/", 400.0, 300.0)
     let _ = o.advance()
     let s = o.settled("Page \"1\"", Map.new(), [])
-    assert(s.contains("data-kalka-name=\"Page &quot;1&quot;\""))
+    assert(s.contains("data-name=\"Page &quot;1&quot;\""))
     assert(s.contains("background: #eee"))
     assert(s.contains("flex-direction: column; flex: 1; transform-origin: 0 0"))
     assert(s.contains("<p style=\"padding: 10px; color: #123456; padding-left: 40px\">One <b>two</b> three</p>"))
     assert(!s.contains("No") && !s.contains("script") && !s.contains("--ink"))
-    assert(s.contains("<i><span data-kalka-name=\"before\" style=\"color: blue\">New</span>x</i>"))
+    assert(s.contains("<i><span data-name=\"before\" style=\"color: blue\">New</span>x</i>"))
 }
 
 test "a picture that points elsewhere holds what it points to" {
