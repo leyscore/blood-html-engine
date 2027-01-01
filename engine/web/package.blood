@@ -1,0 +1,8 @@
+/// `engine.web`: the engine as a WebAssembly module, for a browser or any other host. It imports nothing.
+Package {
+    name: "engine.web"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "engine" }]
+    ffi: Ffi { symbols: ["page_*"] }
+}

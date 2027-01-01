@@ -1,0 +1,130 @@
+/// What a host outside Blood calls. A page is a number given by `page_open`; 0 stands for a page that could not be opened.
+/// Answers longer than a number wait in the page: the call returns their size, `page_read` copies them.
+namespace engine.web
+
+pub struct Held { doc: engine.Doc, out: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
+
+fn bytes(t: [u8]) -> Vec<u8> { t.to_vec() }
+
+/// Opens a page. `base` is its address, used for relative links.
+@export("page_open")
+pub fn page_open(html: [u8], base: [u8], w: f64, h: f64) -> u64 {
+    match std.hot.try_box_new<Held>(Held { doc: engine.Doc.open(html, "", engine.text(base), w, h) }) { .Ok(k) => k, .Err(_) => 0 }
+}
+@export("page_close")
+pub fn page_close(h: u64) { let _ = std.hot.try_box_drop<Held>(h) }
+
+/// Puts another document in the page, which keeps its installed fonts and its size.
+@export("page_load")
+pub fn page_load(h: u64, html: [u8], base: [u8]) {
+    let _ = std.hot.try_with_box_mut<Held, u32>(h, { mut x =>
+        let o = engine.Doc.open(html, "", engine.text(base), x.doc.p.vw, x.doc.p.vh)
+        std.mem.swap(mut o.p.f, mut x.doc.p.f)
+        o.p.f.list.retain { e => !e.web }
+        o.p.f.forget_web()
+        std.mem.swap(mut x.doc, mut o)
+        0 }) ?? 0
+}
+/// Makes the page that of another text at the same address: what did not change is not laid out again.
+@export("page_become")
+pub fn page_become(h: u64, html: [u8]) {
+    let _ = std.hot.try_with_box_mut<Held, u32>(h, { mut x => let _ = x.doc.become(html)
+        0 }) ?? 0
+}
+
+/// Lists an installed font, or each one of a collection, under the names the file gives. Its bytes are not kept: `page_advance`
+/// asks for `font:` and the address when a text needs them. Returns how many fonts were found.
+@export("page_font")
+pub fn page_font(h: u64, url: [u8], data: [u8]) -> u32 {
+    let u = engine.text(url)
+    let v = bytes(data)
+    std.hot.try_with_box_mut<Held, u32>(h, { mut x => let n: u64 = 0
+        for _ in engine.font_starts(data) {
+            if engine.font_info(v, n, if n > 0 { "$u#$n" } else { u.clone() }) is .Some(e) { x.doc.p.f.list.push(e.clone()) }
+            n += 1 }
+        n.to_u32() }) ?? 0
+}
+
+/// Goes as far as it can. What is still missing waits for `page_read`, one address a line; 0 once the page is laid out.
+@export("page_advance")
+pub fn page_advance(h: u64) -> u32 {
+    std.hot.try_with_box_mut<Held, u32>(h, { mut x => let t: str = ""
+        for u in x.doc.advance() { t.push(u)
+            t.push("\n") }
+        x.out = bytes(t)
+        x.out.len().to_u32() }) ?? 0
+}
+/// Gives the bytes of something wanted. None at all mean that it does not exist.
+@export("page_provide")
+pub fn page_provide(h: u64, url: [u8], data: [u8]) {
+    let u = engine.text(url)
+    let _ = std.hot.try_with_box_mut<Held, u32>(h, { mut x => x.doc.provide(u, bytes(data))
+        0 }) ?? 0
+}
+
+/// Paints the page, whole or as far as its window goes. The pixels (RGBA) wait for `page_read`.
+@export("page_paint")
+pub fn page_paint(h: u64, scale: f64, full: u32) -> u32 {
+    std.hot.try_with_box_mut<Held, u32>(h, { mut x => let s = x.doc.paint(scale, full != 0, true)
+        x.w = s.w
+        x.h = s.h
+        x.out = move s.px
+        x.out.len().to_u32() }) ?? 0
+}
+/// Size of the last picture.
+@export("page_width")
+pub fn page_width(h: u64) -> u32 { std.hot.try_with_box_mut<Held, u32>(h, { mut x => x.w.to_u32() }) ?? 0 }
+@export("page_height")
+pub fn page_height(h: u64) -> u32 { std.hot.try_with_box_mut<Held, u32>(h, { mut x => x.h.to_u32() }) ?? 0 }
+
+/// Copies the last answer and lets go of it. Returns how many bytes were written.
+@export("page_read")
+pub fn page_read(h: u64, mut to: [u8]) -> u32 {
+    let v: Vec<u8> = std.hot.try_with_box_mut<Held, Vec<u8>>(h, { mut x => std.mem.replace(mut x.out, []) }) ?? []
+    let n = if v.len() < to.len() { v.len() } else { to.len() }
+    to.copy_from(v[0..n])
+    n.to_u32()
+}
+
+/// New window size. Call `page_advance` again after it, and after any change below.
+@export("page_resize")
+pub fn page_resize(h: u64, w: f64, height: f64) { let _ = std.hot.try_with_box_mut<Held, u32>(h, { mut x => x.doc.resize(w, height)
+        0 }) ?? 0 }
+
+/// The node seen at a place of the page, 0 when there is none.
+@export("page_hit")
+pub fn page_hit(h: u64, px: f64, py: f64) -> u32 { std.hot.try_with_box_mut<Held, u32>(h, { mut x => x.doc.hit(px, py) ?? 0 }) ?? 0 }
+/// The same for the text written there, when the point is on one.
+@export("page_hit_text")
+pub fn page_hit_text(h: u64, px: f64, py: f64) -> u32 {
+    std.hot.try_with_box_mut<Held, u32>(h, { mut x => let found: u32 = 0
+        if x.doc.hit(px, py) is .Some(n) { for k in x.doc.p.d.nodes[n.to_u64()].kids { if x.doc.words_of(k.to_u32()) is .None { continue }
+                if x.doc.box_of(k.to_u32()) is .Some(r) { if px >= r.x && py >= r.y && px < r.x + r.w && py < r.y + r.h { found = k.to_u32() } } } }
+        found }) ?? 0
+}
+/// The words of a text, for `page_read`; nothing for any other node.
+@export("page_text")
+pub fn page_text(h: u64, node: u32) -> u32 {
+    std.hot.try_with_box_mut<Held, u32>(h, { mut x => x.out = if node.to_u64() < x.doc.p.d.nodes.len() { bytes(x.doc.words_of(node) ?? "") } else { [] }
+        x.out.len().to_u32() }) ?? 0
+}
+/// Where a node is: x, y, width and height. False when it has no box.
+@export("page_box")
+pub fn page_box(h: u64, node: u32, mut to: [f64]) -> u32 {
+    if to.len() < 4 { return 0 }
+    let r = std.hot.try_with_box_mut<Held, Option<engine.Rect>>(h, { mut x => x.doc.box_of(node) }) ?? .None
+    let .Some(q) = r else { return 0 }
+    to[0] = q.x
+    to[1] = q.y
+    to[2] = q.w
+    to[3] = q.h
+    1
+}
+/// Replaces what a node holds by a text.
+@export("page_set_text")
+pub fn page_set_text(h: u64, node: u32, value: [u8]) { let _ = std.hot.try_with_box_mut<Held, u32>(h, { mut x => x.doc.set_text(node, engine.text(value))
+        0 }) ?? 0 }
+/// Replaces an attribute, `style` included.
+@export("page_set_attribute")
+pub fn page_set_attribute(h: u64, node: u32, name: [u8], value: [u8]) { let _ = std.hot.try_with_box_mut<Held, u32>(h, { mut x => x.doc.set_attribute(node, engine.text(name), engine.text(value))
+        0 }) ?? 0 }

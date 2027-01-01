@@ -199,11 +199,34 @@ let surface = doc.paint(1.0, false, true)
 `load` is yours. `engine/page.blood` and `engine/api.blood` hold the public side, and `engine/shot/main.blood` is a complete
 example.
 
+### In a browser
+
+`engine/web` is the same engine as a WebAssembly module (4.9 MB, 2 MB compressed) that imports nothing. It needs wasm-ld, and
+wasm-opt to be made smaller.
+
+```sh
+engine/web/build.sh engine.wasm
+```
+
+```js
+import { load } from './page.js'
+const engine = await load('engine.wasm')
+const page = engine.open(html, { base: location.href, width: 1280, height: 800 })
+page.font('sans', bytesOfAFont)   // a browser does not lend its own fonts
+await page.ready()                // fetches the style sheets, pictures and fonts the page asks for
+context.putImageData(page.paint(), 0, 0)
+```
+
+On 1 January 2027, in Chromium, 56 test pages gave the same pixels as the Linux build, one for one. Drawing took about three
+times as long. It has not been tried in Firefox or Safari. `build.sh`
+asks for 16 MB of stack: with the 1 MB that Blood gives, some pages with many boxes inside one another stop the module.
+
 | Folder | What is in it |
 | --- | --- |
 | `engine/` | The engine |
 | `engine/files/` | Finds the fonts installed on the computer (macOS, Linux, Windows) |
 | `engine/shot/` | The command line |
+| `engine/web/` | The WebAssembly module, and the JavaScript that calls it |
 | `engine/bench/` | Measures how long a page or a change takes |
 
 It is developed on Linux. Its 25,597 test pictures were compared with those made on Linux, with the same fonts. They were the same,
