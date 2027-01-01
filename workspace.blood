@@ -1,4 +1,4 @@
-/// Kalka Engine in Blood. `engine/` is the engine, `engine/files` finds the system fonts, `engine/shot` is the command line.
+/// Blood HTML Engine. `engine/` is the engine, `engine/files` finds the system fonts, `engine/shot` is the command line.
 Workspace {
     members: ["engine", "engine/**"]
     toolchain: "0.0.23"

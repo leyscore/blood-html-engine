@@ -1,6 +1,6 @@
 # Third-party notices
 
-Kalka Engine is released under the [MIT License](LICENSE). It uses or contains the following works of others.
+Blood HTML Engine is released under the [MIT License](LICENSE). It uses or contains the following works of others.
 
 ## In this repository
 

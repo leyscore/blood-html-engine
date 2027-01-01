@@ -1,4 +1,4 @@
-/// Kalka Engine in Blood behind the bench's common commands (see ../../README.md): `bench` and `edit`.
+/// Blood HTML Engine behind the bench's common commands (see ../../README.md): `bench` and `edit`.
 /// `shot` and `lot` are those of `engine.shot`.
 namespace engine.bench
 

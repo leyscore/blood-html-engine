@@ -1,5 +1,5 @@
 <h1 align="center">
-  <a href="https://kalka.design"><img src="assets/readme/hero.webp" width="100%" alt="Kalka Engine: HTML and CSS to pixels. A display engine written in Blood, no browser inside."></a>
+  <a href="https://kalka.design"><img src="assets/readme/hero.webp" width="100%" alt="Blood HTML Engine: HTML and CSS to pixels. A display engine written in Blood, no browser inside."></a>
 </h1>
 
 <!-- film -->
@@ -67,11 +67,11 @@ https://github.com/user-attachments/assets/a4c259e7-0f50-4605-befa-77dbec794688
 </h2>
 
 <p align="center">
-  <img src="assets/readme/compare.webp" width="100%" alt="Three pages drawn by Chrome 159, Kalka Engine, Blitz and Servo. Kalka Engine: 0 % of pixels differ on the three. Blitz: 5.8, 66 and 0.3 %. Servo: 12, 66 and 5.8 %.">
+  <img src="assets/readme/compare.webp" width="100%" alt="Three pages drawn by Chrome 159, this engine, Blitz and Servo. This engine: 0 % of pixels differ on the three. Blitz: 5.8, 66 and 0.3 %. Servo: 12, 66 and 5.8 %.">
 </p>
 
 <p align="center">
-  <img src="assets/readme/tests.webp" width="100%" alt="2,449 official tests never looked at while writing the engine: Kalka Engine 91.8 %, Servo 44.8 %, Blitz 43.7 %">
+  <img src="assets/readme/tests.webp" width="100%" alt="2,449 official tests never looked at while writing the engine: this engine 91.8 %, Servo 44.8 %, Blitz 43.7 %">
 </p>
 
 Measured on 26 December 2026 against Chromium 159 on Linux, with the same fonts:
@@ -101,13 +101,13 @@ What these numbers mean:
 </h2>
 
 <p align="center">
-  <img src="assets/readme/race.webp" width="100%" alt="Our 12 test designs, from a cold start: Kalka Engine 0.7 s, Blitz 0.8 s, Servo 3.0 s, Chromium 3.3 s">
+  <img src="assets/readme/race.webp" width="100%" alt="Our 12 test designs, from a cold start: this engine 0.7 s, Blitz 0.8 s, Servo 3.0 s, Chromium 3.3 s">
 </p>
 
 Measured on 26 December 2026 on Linux with this engine (commit 21709ce), its Rust version, Blitz 0.3.0-beta.8, Servo 0.9.0 and Chromium 159.
 The 57 pages are the 40 official Bootstrap examples, two long web standards, 12 designs and 3 generated grids of our own.
 
-| | Kalka, Rust | Kalka, Blood | Blitz | Servo | Chromium |
+| | In Rust | This engine | Blitz | Servo | Chromium |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Pages with 0.2 % of different pixels or fewer from Chrome | 57 of 57 | 57 of 57 | 20 of 57 | 4 of 57 | the model |
 | Bootstrap page, from a cold start to a PNG | 43 ms | 76 ms | 52 ms | 240 ms | 238 ms |
@@ -124,7 +124,7 @@ It does not win everywhere. Very long pages are still its weak point, and the Ru
 <details>
 <summary><strong>Every number on very large pages</strong></summary>
 
-| | Kalka, Rust | Kalka, Blood | Blitz | Chromium |
+| | In Rust | This engine | Blitz | Chromium |
 | --- | ---: | ---: | ---: | ---: |
 | Change one colour among 51,000 elements | 19 ms | 2 ms | 30 ms | 5 ms |
 | Change one text among 51,000 elements | 58 ms | 30 ms | 43 ms | 32 ms |
@@ -140,7 +140,7 @@ It does not win everywhere. Very long pages are still its weak point, and the Ru
 
 On a Windows 11 PC (Intel Core Ultra 5 125H), the same day, with slightly older versions (Rust fdc0362, Blood 85087f3):
 
-| | Kalka, Rust | Kalka, Blood | Chromium |
+| | In Rust | This engine | Chromium |
 | --- | ---: | ---: | ---: |
 | Bootstrap page, from a cold start to a PNG | 60 ms | 87 ms | 370 ms |
 | Bootstrap page, engine already running | 15 ms | 20 ms | 16 ms |
@@ -154,8 +154,8 @@ On a Windows 11 PC (Intel Core Ultra 5 125H), the same day, with slightly older 
 
 - Values are medians of three rounds. A gap under 20 % is noise.
 - This compares drawing a page, not browsers: Chromium and Servo also carry JavaScript, network and video.
-- Kalka was built to match Chromium. Blitz and Servo were not, which favours Kalka on the first line.
-- Kalka keeps decoded fonts and pictures between pages and Blitz does not, which favours Kalka on our designs.
+- This engine was built to match Chromium. Blitz and Servo were not, which favours it on the first line.
+- This engine keeps decoded fonts and pictures between pages and Blitz does not, which favours it on our designs.
 - Chromium's memory is read at rest, over all its processes; the others at their peak.
 - The Linux machine has 4 cores and no graphics card. Servo is made for one.
 - Windows Defender's real-time protection was off on the Windows PC. Cold starts may take longer with it.
@@ -175,8 +175,8 @@ On a Windows 11 PC (Intel Core Ultra 5 125H), the same day, with slightly older 
 You need Blood 0.0.23.
 
 ```sh
-blood build engine.shot.main -o kalka-engine
-./kalka-engine shot page.html -o page.png --width 1280 --height 800
+blood build engine.shot.main -o blood-html-engine
+./blood-html-engine shot page.html -o page.png --width 1280 --height 800
 ```
 
 `--full` takes the whole height of the page. The tests run with `blood test engine`.
@@ -200,6 +200,8 @@ let surface = doc.paint(1.0, false, true)
 example.
 
 ### In a browser
+
+**[Try it](https://leyscore.github.io/blood-html-engine/)**: the engine draws the page, and you edit it live.
 
 `engine/web` is the same engine as a WebAssembly module (4.9 MB, 2 MB compressed) that imports nothing. It needs wasm-ld, and
 wasm-opt to be made smaller.
