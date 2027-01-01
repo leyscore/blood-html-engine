@@ -7,19 +7,18 @@
 <meta property="og:title" content="Blood HTML Engine"><meta property="og:description" content="HTML and CSS to pixels, with no browser inside. Try it live.">
 <meta property="og:url" content="https://leyscore.github.io/blood-html-engine/"><meta property="og:image" content="https://leyscore.github.io/blood-html-engine/a/share.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="a/drop.svg" type="image/svg+xml"><link rel="preload" href="a/onest.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css"></head><body>
+<link rel="stylesheet" href="style.css?v=3"></head><body>
 <nav class="nav"><a class="logo" href="#top"><img src="a/drop.svg" alt="" width="30" height="33"><span><b>Blood</b> HTML Engine</span></a><a class="go small" href="https://github.com/leyscore/blood-html-engine">GitHub</a></nav>
 
 <main id="top">
 <section class="hero">
   <h1>A web page, drawn without the browser</h1>
-  <p class="lead">An HTML and CSS engine written in Blood. It is drawing the page below: click a text and retype it.</p>
+  <p class="lead">An HTML and CSS engine written in Blood. It is drawing the page below: click a text and retype it, or drag the bar.</p>
   <div class="sheet">
-    <div class="top"><i></i><i></i><i></i><div class="seg" id="tabs" role="group" aria-label="Sample page"></div>
-      <div class="seg who" role="group" aria-label="Drawn by"><button id="by-engine" aria-pressed="true">This engine</button><button id="by-browser" aria-pressed="false">Your browser</button></div></div>
-    <div class="work"><div class="src"><label class="sr" for="source">Source of the page</label><textarea id="source" spellcheck="false" autocomplete="off"></textarea></div>
-      <div class="view" id="view"><canvas id="canvas" role="img" aria-label="The page, drawn by the engine"></canvas><div id="frame"></div><div id="mark" hidden></div><input id="edit" aria-label="New text" hidden></div></div>
-    <div class="foot"><span id="say" role="status">Loading the engine, 2 MB…</span><span class="sr" id="what"></span></div>
+    <div class="top"><i></i><i></i><i></i><div class="seg" id="tabs" role="group" aria-label="Sample page"></div></div>
+    <div class="work"><div class="src" id="code"><label class="sr" for="source">Source of the page</label><div class="line"></div><div class="nums" aria-hidden="true"></div><div class="ink" aria-hidden="true"><pre></pre></div><textarea id="source" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea></div>
+      <div class="view" id="view"><div class="pic"><canvas id="canvas" role="img" aria-label="The page, drawn by the engine"></canvas></div><div id="frame" aria-hidden="true"></div><span class="tag us">This engine</span><span class="tag them">Your browser</span><div id="bar" role="slider" tabindex="0" aria-label="This engine on the left, your browser on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><i></i></div><div id="mark" hidden></div><input id="edit" aria-label="New text" hidden></div></div>
+    <div class="foot"><span id="say" role="status">Loading the engine, 2 MB…</span><span id="at"></span></div>
   </div>
 </section>
 <canvas class="pool" id="pool" aria-hidden="true"></canvas>
@@ -53,6 +52,6 @@ context.putImageData(page.paint(), 0, 0)</code></pre><pre id="cli" hidden><code>
 </main>
 
 <footer class="end"><div class="in"><h2>Take it, it’s MIT</h2><a class="go" href="https://github.com/leyscore/blood-html-engine">Get it on GitHub</a></div><canvas class="pool" id="pool2" aria-hidden="true"></canvas></footer>
-<script type="module" src="demo.js"></script>
-<script type="module" src="show.js"></script>
+<script type="module" src="demo.js?v=3"></script>
+<script type="module" src="show.js?v=3"></script>
 </body></html>
