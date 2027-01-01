@@ -26,11 +26,21 @@ async function draw(change) {
   say(`Laid out in ${(b - a).toFixed(1)} ms, drawn in ${(c - b).toFixed(1)} ms. ${im.width} × ${im.height} pixels.`)
   if (own) showBrowser()
 }
+// The same page in a frame of this browser. Each new source gets a new frame, which takes the place of the last one once it is
+// loaded; frames are never hidden with `display`, which can leave them white when they come back.
+let shown = null, coming = null
 function showBrowser() {
   let h = source.value
   for (const [f, b] of files) h = h.replaceAll(`url(${f})`, `url(${b.data ??= data(b.raw)})`)
-  frame.srcdoc = h
-  frame.style.width = now.width + 'px'; frame.style.height = canvas.clientHeight / ratio + 'px'; frame.style.transform = `scale(${ratio})`
+  const fit = f => { f.style.width = now.width + 'px'; f.style.height = canvas.clientHeight / ratio + 'px'; f.style.transform = `scale(${ratio})` }
+  if (shown?.html === h) { coming?.remove(); coming = null; return fit(shown) }
+  if (coming?.html === h) return fit(coming)
+  coming?.remove()
+  const f = coming = document.createElement('iframe')
+  f.html = h; f.title = 'The same page, drawn by your browser'; f.tabIndex = -1
+  f.setAttribute('sandbox', 'allow-same-origin')   // no scripts
+  f.onload = () => { if (f !== coming) return; shown?.remove(); shown = f; coming = null }
+  f.srcdoc = h; fit(f); frame.append(f)
 }
 function pick(s) {
   now = s; source.value = s.html; close()
@@ -38,7 +48,7 @@ function pick(s) {
   return draw(() => { page.load(s.html); page.resize(s.width, s.height) })
 }
 function side(b) {
-  own = b; frame.hidden = !b; close(); mark.hidden = true
+  own = b; frame.classList.toggle('on', b); close(); mark.hidden = true
   $('by-browser').setAttribute('aria-pressed', b); $('by-engine').setAttribute('aria-pressed', !b)
   $('what').textContent = b ? 'Drawn by your browser, from the same source' : 'Drawn by the engine'
   if (b) showBrowser()
