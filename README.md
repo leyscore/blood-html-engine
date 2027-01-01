@@ -3,9 +3,9 @@
 </h1>
 
 <!-- film -->
-
-https://github.com/user-attachments/assets/a4c259e7-0f50-4605-befa-77dbec794688
-
+<p align="center">
+  <a href="https://leyscore.github.io/blood-html-engine/film.mp4"><img src="assets/readme/film.webp" width="100%" alt="Watch the film: 12 designs from a cold start, 50 seconds with sound"></a>
+</p>
 <!-- /film -->
 
 <p align="center">
