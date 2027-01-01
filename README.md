@@ -8,6 +8,8 @@
 </p>
 <!-- /film -->
 
+<p align="center"><strong><a href="https://leyscore.github.io/blood-html-engine/">Try it in your browser</a></strong></p>
+
 <p align="center">
   <strong>An HTML and CSS display engine written from scratch in <a href="https://github.com/anomalyco/blood">Blood</a>.</strong><br />
   Give it a page, it gives back pixels: no browser inside, no JavaScript, no C.<br />It is <strong>experimental</strong>, and shows how far the idea goes in a very young language.
